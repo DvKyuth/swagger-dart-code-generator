@@ -2,6 +2,18 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "Run Remote Swagger Test",
+      "request": "launch",
+      "type": "dart",
+      "program": "test/remote_swagger_test.dart"
+    },
+    {
+      "name": "Run All Tests",
+      "request": "launch",
+      "type": "dart",
+      "program": "test/"
+    },
+    {
       "name": "Debug Swagger Generator",
       "cwd": "example",
       "request": "launch",

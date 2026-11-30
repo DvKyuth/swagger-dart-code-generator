@@ -375,11 +375,12 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
         }
       }
 
-      if (p.annotations.first.code.toString().contains('symbol=Header')) {
+      if (p.annotations.firstOrNull?.code.toString().contains('symbol=Header') == true) {
         if (p.type?.symbol?.startsWith('List<') == true) {
           result = result.copyWith(type: Reference('Iterable<String>?'));
+        } else {
+          result = result.copyWith(type: Reference('String?'));
         }
-        result = result.copyWith(type: Reference('String?'));
       }
 
       if (p.type!.symbol!.startsWith('List')) {
@@ -444,7 +445,10 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
 
       if (p.type!.symbol!.startsWith('List<enums.')) {
         final typeName = p.type!.symbol!;
-        final name = typeName.substring(11, typeName.length - 2).camelCase;
+        final inner = typeName
+            .replaceFirst('List<enums.', '')
+            .replaceAll(RegExp(r'>\??$'), '');
+        final name = inner.camelCase;
 
         return '${p.name} : ${name}ListToJson(${p.name})';
       }
@@ -732,7 +736,6 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
                   root: root,
                 ).makeNullable(),
               )
-              ..named = true
               ..annotations.add(
                 _getParameterAnnotation(swaggerParameter),
               )
@@ -752,28 +755,6 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
           schema = root.allSchemas[schema?.ref.getUnformattedRef()];
         }
 
-        // // in case a scheme for the request is defined, we use only one param const kBody and the type of this param will be the scheme as class.
-        // if (requestBody.content?.schema?.ref.isNotEmpty == true) {
-        //   for (var property in requestBody!.content?.schema!) {}
-        //   // result.add(
-        //   //   Parameter(
-        //   //     (p) => p
-        //   //       ..name = kBody
-        //   //       ..named = true
-        //   //       ..required = true
-        //   //       ..type = Reference(getValidatedClassName(
-        //   //           requestBody.content!.schema!.ref.getRef()))
-        //   //       ..named = true
-        //   //       ..annotations.add(
-        //   //         refer(kPart.pascalCase).call([]),
-        //   //       ),
-        //   //   ),
-        //   // );
-        //
-        //   // early return
-        //   return result.distinctParameters();
-        // }
-
         if (schema?.properties.isEmpty == true) {
           result.add(
             Parameter(
@@ -784,7 +765,6 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
                 ..type = Reference(
                   options.multipartFileType,
                 )
-                ..named = true
                 ..annotations.add(
                   refer(kPartFile.pascalCase).call([]),
                 ),
@@ -824,7 +804,6 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
                   ..named = true
                   ..required = schema!.required.contains(key)
                   ..type = Reference(typeName.makeNullable())
-                  ..named = true
                   ..annotations.add(
                     refer(kPart.pascalCase).call([literalString(key)]),
                   ),
@@ -853,7 +832,6 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
                 ..named = true
                 ..required = schema!.required.contains(key)
                 ..type = Reference(typeName.makeNullable())
-                ..named = true
                 ..annotations.add(
                   refer(kPart.pascalCase).call([literalString(key)]),
                 ),
@@ -916,7 +894,6 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
             ..type = Reference(
               (typeName.isNotEmpty ? typeName : kObject.pascalCase).makeNullable(),
             )
-            ..named = true
             ..annotations.add(
               refer(kBody.pascalCase).call([]),
             ),

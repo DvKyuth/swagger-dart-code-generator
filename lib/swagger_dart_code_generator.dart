@@ -15,7 +15,7 @@ import 'package:yaml/yaml.dart';
 ///Returns instance of SwaggerDartCodeGenerator
 SwaggerDartCodeGenerator swaggerCodeBuilder(BuilderOptions options) => SwaggerDartCodeGenerator(options);
 
-const _inputFileExtensions = ['.swagger', '.json', '.yaml'];
+const _inputFileExtensions = ['.swagger', '.json', '.yaml', '.yml'];
 
 const String _outputFileExtension = '.swagger.dart';
 const String _outputEnumsFileExtension = '.enums.swagger.dart';
@@ -24,84 +24,15 @@ const String _outputResponsesFileExtension = '.responses.swagger.dart';
 const String _indexFileName = 'client_index.dart';
 const String _mappingFileName = 'client_mapping.dart';
 
-String additionalResultPath = '';
-Set<String> allFiledList = {};
-
-String normal(String path) {
-  return AssetId('', path).path;
-}
-
 Iterable<FileSystemEntity> _getInputFolderFilesList(GeneratorOptions options) {
-  return Directory(normalize(options.inputFolder)).listSync().where((FileSystemEntity file) => _inputFileExtensions.any((ending) => file.path.endsWith(ending)));
-}
-
-String _getAdditionalResultPath(GeneratorOptions options) {
-  final filesList = _getInputFolderFilesList(options);
-
-  if (filesList.isNotEmpty) {
-    return filesList.first.path;
+  final dir = Directory(normalize(options.inputFolder));
+  if (!dir.existsSync()) {
+    return const [];
   }
-
-  if (options.inputUrls.isNotEmpty) {
-    final firstUrl = options.inputUrls.first;
-    final path = normalize('${options.inputFolder}${firstUrl.fileName ?? getFileNameBase(firstUrl.url)}');
-    File(path).createSync();
-    return path;
-  }
-
-  return _getInputFolderFilesList(options).first.path;
-}
-
-Map<String, List<String>> _generateExtensions(GeneratorOptions options) {
-  final result = <String, Set<String>>{};
-
-  final filesList = _getInputFolderFilesList(options);
-
-  additionalResultPath = _getAdditionalResultPath(options).replaceAll('\\', '/');
-
-  File(additionalResultPath).createSync();
-
-  var out = normalize(options.outputFolder);
-
-  final filesPaths = filesList.map((e) => e.path.replaceAll('\\', '/'));
-  final fileNames = filesList.map((e) => getFileNameBase(e.path));
-
-  allFiledList.addAll(filesPaths);
-  allFiledList.addAll(options.inputUrls.map((e) => e.fileName ?? e.url));
-
-  result[additionalResultPath] = {};
-
-  for (var url in filesPaths) {
-    final name = removeFileExtension(getFileNameBase(url));
-    if (name == additionalResultPath) {
-      continue;
-    }
-
-    result[url] = {};
-    result[url]!.add(join(out, '$name$_outputFileExtension'));
-    result[url]!.add(join(out, '$name$_outputEnumsFileExtension'));
-    result[url]!.add(join(out, '$name$_outputModelsFileExtension'));
-    result[url]!.add(join(out, '$name$_outputResponsesFileExtension'));
-  }
-
-  for (var inputUrl in options.inputUrls) {
-    if (fileNames.contains(getFileNameBase(inputUrl.fileName ?? inputUrl.url))) {
-      continue;
-    }
-
-    final name = removeFileExtension(getFileNameBase(inputUrl.fileName ?? inputUrl.url));
-
-    result[additionalResultPath]!.add(join(out, '$name$_outputFileExtension'));
-    result[additionalResultPath]!.add(join(out, '$name$_outputEnumsFileExtension'));
-    result[additionalResultPath]!.add(join(out, '$name$_outputModelsFileExtension'));
-    result[additionalResultPath]!.add(join(out, '$name$_outputResponsesFileExtension'));
-  }
-
-  ///Register additional outputs in first input
-  result[additionalResultPath]!.add(join(out, _indexFileName));
-  result[additionalResultPath]!.add(join(out, _mappingFileName));
-
-  return result.map((key, value) => MapEntry(key, value.toList()));
+  return dir.listSync().where(
+        (FileSystemEntity file) =>
+            _inputFileExtensions.any((ending) => file.path.endsWith(ending)),
+      );
 }
 
 ///Root library entry
@@ -111,11 +42,15 @@ class SwaggerDartCodeGenerator implements Builder {
   }
 
   @override
-  Map<String, List<String>> get buildExtensions => _buildExtensionsCopy ??= _generateExtensions(options);
+  Map<String, List<String>> get buildExtensions =>
+      _buildExtensionsCopy ??= _generateExtensions(options);
 
   Map<String, List<String>>? _buildExtensionsCopy;
 
   late GeneratorOptions options;
+
+  String _additionalResultPath = '';
+  final Set<String> _allFilesList = {};
 
   DartFormatter? _formatter;
 
@@ -128,9 +63,96 @@ class SwaggerDartCodeGenerator implements Builder {
     return _formatter!;
   }
 
+  String _getAdditionalResultPath(GeneratorOptions options) {
+    final filesList = _getInputFolderFilesList(options);
+
+    if (filesList.isNotEmpty) {
+      return filesList.first.path;
+    }
+
+    if (options.inputUrls.isNotEmpty) {
+      final firstUrl = options.inputUrls.first;
+      final path = normalize(
+        join(
+          options.inputFolder,
+          firstUrl.fileName ?? getFileNameBase(firstUrl.url),
+        ),
+      );
+      File(path).createSync(recursive: true);
+      return path;
+    }
+
+    return '';
+  }
+
+  Map<String, List<String>> _generateExtensions(GeneratorOptions options) {
+    final result = <String, Set<String>>{};
+
+    final filesList = _getInputFolderFilesList(options);
+
+    _additionalResultPath =
+        _getAdditionalResultPath(options).replaceAll('\\', '/');
+
+    if (_additionalResultPath.isEmpty) {
+      return {};
+    }
+
+    final additionalFile = File(_additionalResultPath);
+    if (!additionalFile.existsSync()) {
+      additionalFile.createSync(recursive: true);
+    }
+
+    var out = normalize(options.outputFolder);
+
+    final filesPaths = filesList.map((e) => e.path.replaceAll('\\', '/'));
+    final fileNames = filesList.map((e) => getFileNameBase(e.path));
+
+    _allFilesList.clear();
+    _allFilesList.addAll(filesPaths);
+    _allFilesList.addAll(options.inputUrls.map((e) => e.fileName ?? e.url));
+
+    result[_additionalResultPath] = {};
+
+    for (var url in filesPaths) {
+      final name = removeFileExtension(getFileNameBase(url));
+      if (name == _additionalResultPath) {
+        continue;
+      }
+
+      result[url] = {};
+      result[url]!.add(join(out, '$name$_outputFileExtension'));
+      result[url]!.add(join(out, '$name$_outputEnumsFileExtension'));
+      result[url]!.add(join(out, '$name$_outputModelsFileExtension'));
+      result[url]!.add(join(out, '$name$_outputResponsesFileExtension'));
+    }
+
+    for (var inputUrl in options.inputUrls) {
+      if (fileNames.contains(getFileNameBase(inputUrl.fileName ?? inputUrl.url))) {
+        continue;
+      }
+
+      final name =
+          removeFileExtension(getFileNameBase(inputUrl.fileName ?? inputUrl.url));
+
+      result[_additionalResultPath]!.add(join(out, '$name$_outputFileExtension'));
+      result[_additionalResultPath]!
+          .add(join(out, '$name$_outputEnumsFileExtension'));
+      result[_additionalResultPath]!
+          .add(join(out, '$name$_outputModelsFileExtension'));
+      result[_additionalResultPath]!
+          .add(join(out, '$name$_outputResponsesFileExtension'));
+    }
+
+    ///Register additional outputs in first input
+    result[_additionalResultPath]!.add(join(out, _indexFileName));
+    result[_additionalResultPath]!.add(join(out, _mappingFileName));
+
+    return result.map((key, value) => MapEntry(key, value.toList()));
+  }
+
   @override
   Future<void> build(BuildStep buildStep) async {
-    if (buildStep.inputId.path == additionalResultPath) {
+    if (buildStep.inputId.path == _additionalResultPath) {
       for (final url in options.inputUrls) {
         final fileNameWithExtension = getFileNameBase(url.fileName ?? url.url);
 
@@ -152,7 +174,7 @@ class SwaggerDartCodeGenerator implements Builder {
         buildStep.inputId,
         buildStep,
         true,
-        allFiledList.toList(),
+        _allFilesList.toList(),
       );
     }
     final file = File(buildStep.inputId.path);
@@ -160,7 +182,8 @@ class SwaggerDartCodeGenerator implements Builder {
 
     Map<String, dynamic> contentMap;
 
-    if (buildStep.inputId.path.endsWith('.yaml')) {
+    if (buildStep.inputId.path.endsWith('.yaml') ||
+        buildStep.inputId.path.endsWith('.yml')) {
       final t = loadYaml(contents) as YamlMap;
       contentMap = t.toMap();
     } else {
@@ -255,9 +278,9 @@ class SwaggerDartCodeGenerator implements Builder {
         enums.isNotEmpty,
       ));
 
-      final enumsAssetId = AssetId(buildStep.inputId.package, join(options.outputFolder, '$fileNameWithoutExtension$_outputModelsFileExtension'));
+      final modelsAssetId = AssetId(buildStep.inputId.package, join(options.outputFolder, '$fileNameWithoutExtension$_outputModelsFileExtension'));
 
-      await buildStep.writeAsString(enumsAssetId, formattedModels);
+      await buildStep.writeAsString(modelsAssetId, formattedModels);
     }
   }
 
@@ -282,9 +305,11 @@ $dateToJson
       final formattedResult = formatter.format(code);
       return formattedResult;
     } catch (e) {
-      print('''[WARNING] Code formatting failed.
-          Please raise an issue on https://github.com/epam-cross-platform-lab/swagger-dart-code-generator/issues/
-          Reason: $e''');
+      log.warning(
+        'Code formatting failed. Please raise an issue on '
+        'https://github.com/epam-cross-platform-lab/swagger-dart-code-generator/issues/ '
+        'Reason: $e',
+      );
       return code;
     }
   }
@@ -297,7 +322,7 @@ $dateToJson
     final imports = codeGenerator.generateIndexes(allFiles, options);
 
     if (!options.buildOnlyModels) {
-      await buildStep.writeAsString(indexAssetId, formatter.format(imports));
+      await buildStep.writeAsString(indexAssetId, _tryFormatCode(imports));
     }
 
     if (options.withConverter && !options.buildOnlyModels) {
@@ -305,7 +330,7 @@ $dateToJson
 
       final mapping = codeGenerator.generateConverterMappings(hasModels, options);
 
-      await buildStep.writeAsString(mappingAssetId, formatter.format(mapping));
+      await buildStep.writeAsString(mappingAssetId, _tryFormatCode(mapping));
     }
   }
 
@@ -339,7 +364,15 @@ $overridenModels
 }
 
 Future<String> _download(String url) async {
-  var response = await http.get(Uri.parse(url));
+  final uri = Uri.parse(url);
+  final response = await http.get(uri).timeout(const Duration(seconds: 30));
+
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw HttpException(
+      'Failed to download Swagger spec from $url (HTTP ${response.statusCode})',
+      uri: uri,
+    );
+  }
 
   return response.body;
 }

@@ -123,7 +123,7 @@ class RequestContent {
   factory RequestContent.fromJson(Map<String, dynamic> json) => _$RequestContentFromJson(json);
 }
 
-List<String> _securityFromJson(List? map) {
+List<String> _securityFromJson(List<dynamic>? map) {
   if (map == null) {
     return [];
   }

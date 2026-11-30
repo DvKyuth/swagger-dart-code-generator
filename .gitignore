@@ -37,6 +37,7 @@ build/
 lcov.info
 !pet_service_swagger.swagger
 doc/
+test/generated/
 
 # Android related
 **/android/**/gradle-wrapper.jar

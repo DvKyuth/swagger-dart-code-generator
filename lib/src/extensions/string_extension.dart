@@ -60,7 +60,7 @@ extension TypeExtension on String {
     }
 
     final result =
-        split('-').map((String str) => str == str.capitalize).toList().join();
+        split('-').map((String str) => str.capitalize).toList().join();
 
     return result;
   }

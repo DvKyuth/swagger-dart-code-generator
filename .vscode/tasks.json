@@ -2,6 +2,25 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Run Remote Swagger Test",
+      "command": "dart test test/remote_swagger_test.dart",
+      "type": "shell",
+      "problemMatcher": [],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Clean Test Generated Output",
+      "command": "rm -rf test/generated",
+      "type": "shell",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "silent"
+      }
+    },
+    {
       "label": "remove_output",
       "command": "rm -rf example/lib/swagger_generated_code",
       "type": "shell",

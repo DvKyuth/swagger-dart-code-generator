@@ -8,26 +8,30 @@ part of 'swagger_components.dart';
 
 SwaggerComponents _$SwaggerComponentsFromJson(Map<String, dynamic> json) =>
     SwaggerComponents(
-      parameters: (json['parameters'] as Map<String, dynamic>?)?.map(
+      parameters:
+          (json['parameters'] as Map<String, dynamic>?)?.map(
             (k, e) => MapEntry(
-                k, SwaggerRequestParameter.fromJson(e as Map<String, dynamic>)),
+              k,
+              SwaggerRequestParameter.fromJson(e as Map<String, dynamic>),
+            ),
           ) ??
           {},
-      schemas: (json['schemas'] as Map<String, dynamic>?)?.map(
+      schemas:
+          (json['schemas'] as Map<String, dynamic>?)?.map(
             (k, e) =>
                 MapEntry(k, SwaggerSchema.fromJson(e as Map<String, dynamic>)),
           ) ??
           {},
       responses: _mapResponses(json['responses'] as Map<String, dynamic>?),
-      requestBodies:
-          _mapResponses(json['requestBodies'] as Map<String, dynamic>?),
+      requestBodies: _mapResponses(
+        json['requestBodies'] as Map<String, dynamic>?,
+      ),
     );
 
 Map<String, dynamic> _$SwaggerComponentsToJson(SwaggerComponents instance) =>
     <String, dynamic>{
-      'parameters': instance.parameters.map((k, e) => MapEntry(k, e.toJson())),
-      'schemas': instance.schemas.map((k, e) => MapEntry(k, e.toJson())),
-      'responses': instance.responses.map((k, e) => MapEntry(k, e.toJson())),
-      'requestBodies':
-          instance.requestBodies.map((k, e) => MapEntry(k, e.toJson())),
+      'parameters': instance.parameters,
+      'schemas': instance.schemas,
+      'responses': instance.responses,
+      'requestBodies': instance.requestBodies,
     };

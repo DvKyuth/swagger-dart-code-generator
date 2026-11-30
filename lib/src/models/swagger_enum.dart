@@ -27,11 +27,13 @@ class SwaggerEnum {
           runtimeType == other.runtimeType &&
           name == other.name &&
           isInteger == other.isInteger &&
-          DeepCollectionEquality().equals(defaultValue, other.defaultValue);
+          const DeepCollectionEquality().equals(defaultValue, other.defaultValue);
 
   @override
   int get hashCode =>
-      name.hashCode ^ isInteger.hashCode ^ defaultValue.hashCode;
+      name.hashCode ^
+      isInteger.hashCode ^
+      const DeepCollectionEquality().hash(defaultValue);
 
   @override
   String toString() =>

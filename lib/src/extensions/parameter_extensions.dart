@@ -12,7 +12,6 @@ extension ParameterExtension on Parameter {
         ..named = named
         ..required = required
         ..type = type ?? this.type
-        ..named = named
         ..defaultTo = defaultTo
         ..annotations.addAll(annotations ?? this.annotations),
     );

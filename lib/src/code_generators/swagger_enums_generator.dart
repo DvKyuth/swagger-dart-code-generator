@@ -93,7 +93,6 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
 
     return '''
 import 'package:json_annotation/json_annotation.dart';
-import 'package:collection/collection.dart';
 ${allEnums.map((e) => e.toString()).join('\n')}
 ''';
   }

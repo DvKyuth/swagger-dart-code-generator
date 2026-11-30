@@ -11,7 +11,8 @@ SwaggerSchema _$SwaggerSchemaFromJson(Map<String, dynamic> json) =>
       type: json['type'] ?? '',
       originalRef: json['originalRef'] as String? ?? '',
       enumValuesObj: json['enum'] as List<dynamic>? ?? const [],
-      properties: (json['properties'] as Map<String, dynamic>?)?.map(
+      properties:
+          (json['properties'] as Map<String, dynamic>?)?.map(
             (k, e) =>
                 MapEntry(k, SwaggerSchema.fromJson(e as Map<String, dynamic>)),
           ) ??
@@ -25,15 +26,18 @@ SwaggerSchema _$SwaggerSchemaFromJson(Map<String, dynamic> json) =>
       schema: json['schema'] == null
           ? null
           : SwaggerSchema.fromJson(json['schema'] as Map<String, dynamic>),
-      oneOf: (json['oneOf'] as List<dynamic>?)
+      oneOf:
+          (json['oneOf'] as List<dynamic>?)
               ?.map((e) => SwaggerSchema.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
-      anyOf: (json['anyOf'] as List<dynamic>?)
+      anyOf:
+          (json['anyOf'] as List<dynamic>?)
               ?.map((e) => SwaggerSchema.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
-      allOf: (json['allOf'] as List<dynamic>?)
+      allOf:
+          (json['allOf'] as List<dynamic>?)
               ?.map((e) => SwaggerSchema.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
@@ -70,35 +74,33 @@ Map<String, dynamic> _$SwaggerSchemaToJson(SwaggerSchema instance) =>
       r'$ref': instance.ref,
       'description': instance.description,
       'enum': instance.enumValuesObj,
-      'x-ms-enum': instance.msEnum?.toJson(),
+      'x-ms-enum': instance.msEnum,
       'required': instance.required,
-      'items': instance.items?.toJson(),
-      'properties': instance.properties.map((k, e) => MapEntry(k, e.toJson())),
+      'items': instance.items,
+      'properties': instance.properties,
       'nullable': instance.isNullable,
-      'schema': instance.schema?.toJson(),
-      'oneOf': instance.oneOf.map((e) => e.toJson()).toList(),
-      'anyOf': instance.anyOf.map((e) => e.toJson()).toList(),
-      'allOf': instance.allOf.map((e) => e.toJson()).toList(),
+      'schema': instance.schema,
+      'oneOf': instance.oneOf,
+      'anyOf': instance.anyOf,
+      'allOf': instance.allOf,
       'additionalProperties': instance.hasAdditionalProperties,
       'enumNames': instance.enumNames,
     };
 
 MsEnum _$MsEnumFromJson(Map<String, dynamic> json) => MsEnum(
-      values: (json['values'] as List<dynamic>?)
-              ?.map((e) => MsEnumValue.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const [],
-    );
+  values:
+      (json['values'] as List<dynamic>?)
+          ?.map((e) => MsEnumValue.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const [],
+);
 
 Map<String, dynamic> _$MsEnumToJson(MsEnum instance) => <String, dynamic>{
-      'values': instance.values.map((e) => e.toJson()).toList(),
-    };
+  'values': instance.values,
+};
 
-MsEnumValue _$MsEnumValueFromJson(Map<String, dynamic> json) => MsEnumValue(
-      value: json['value'] ?? const [],
-    );
+MsEnumValue _$MsEnumValueFromJson(Map<String, dynamic> json) =>
+    MsEnumValue(value: json['value'] ?? const []);
 
 Map<String, dynamic> _$MsEnumValueToJson(MsEnumValue instance) =>
-    <String, dynamic>{
-      'value': instance.value,
-    };
+    <String, dynamic>{'value': instance.value};

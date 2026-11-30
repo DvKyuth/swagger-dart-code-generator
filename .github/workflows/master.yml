@@ -2,31 +2,28 @@ name: CI for master branch
 
 on:
   push:
-    branches: [ master ]
-
+    branches:
+      - master
 
 jobs:
   build:
-    runs-on: ${{ matrix.runs-on }}
-    strategy:
-      matrix:
-        runs-on: [ubuntu-latest]
-    
+    runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v3
-    - uses: subosito/flutter-action@v2
-      name: Checkout to stable
-      with:
-        channel: 'stable' # or: 'dev' or 'beta'
-    - name: Install dependencies
-      run: flutter pub get
-    - name: Run tests
-      run: flutter pub run test
-    - name: Flutter test coverage
-      run: flutter test --coverage
-    - name: Remove some unnecessary files from coverage
-      run: flutter pub run remove_from_coverage -f coverage/lcov.info -r 'swagger_models' -r 'extensions'
-    - uses: codecov/codecov-action@v1.0.2
-      with:
-        token: ffe96e52-2ac6-46e7-879b-1fea65d896a3
-        file: ./coverage/lcov.info
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Install dependencies
+        run: dart pub get
+      - name: Analyze
+        run: dart analyze --fatal-infos
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed test
+      - name: Run tests
+        run: dart test
+      - name: Upload coverage to Codecov
+        if: ${{ secrets.CODECOV_TOKEN != '' }}
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

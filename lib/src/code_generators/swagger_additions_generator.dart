@@ -181,7 +181,7 @@ class \$CustomJsonDecoder {
   T _decodeMap<T>(Map<String, dynamic> values) {
     final jsonFactory = factories[T];
     if (jsonFactory == null || jsonFactory is! \$JsonFactory<T>) {
-      return throw "Could not find factory for type \$T. Is '\$T: \$T.fromJsonFactory' included in the CustomJsonDecoder instance creation in bootstrapper.dart?";
+      throw StateError("Could not find factory for type \$T. Ensure '\$T: \$T.fromJsonFactory' is registered in generatedMapping.");
     }
 
     return jsonFactory(values);
