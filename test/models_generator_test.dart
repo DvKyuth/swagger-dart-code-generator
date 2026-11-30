@@ -8,11 +8,13 @@ import 'package:test/test.dart';
 GeneratorOptions _defaultOptions({
   List<String> excludePaths = const [],
   List<String> includePaths = const [],
+  List<String> cutFromModelNames = const [],
 }) => GeneratorOptions(
   inputFolder: 'lib/swaggers',
   outputFolder: 'lib/generated',
   excludePaths: excludePaths,
   includePaths: includePaths,
+  cutFromModelNames: cutFromModelNames,
 );
 
 void main() {
@@ -203,6 +205,53 @@ void main() {
       expect(output, contains('final int? id;'));
       expect(output, contains('final String? role;'));
     });
+
+    test('strips multiple cutFromModelNames patterns from model names', () {
+      final root = SwaggerRoot.fromJson({
+        'openapi': '3.0.0',
+        'components': {
+          'schemas': {
+            'DbUsersModelsV3UserDto': {
+              'type': 'object',
+              'properties': {
+                'id': {'type': 'integer'},
+              },
+            },
+          },
+        },
+      });
+
+      final generator = SwaggerModelsGeneratorV3(
+        _defaultOptions(cutFromModelNames: ['DbUsersModelsV3', r'Dto$']),
+      );
+      final output = generator.generate(
+        root: root,
+        fileName: 'api',
+        allEnums: <EnumModel>[],
+      );
+
+      expect(output, contains('class User'));
+      expect(output, isNot(contains('DbUsersModelsV3UserDto')));
+    });
+
+    test(
+      'GeneratorOptions.fromJson parses cut_from_model_names as list or string',
+      () {
+        final fromList = GeneratorOptions.fromJson({
+          'input_folder': 'lib/swaggers',
+          'output_folder': 'lib/generated',
+          'cut_from_model_names': ['PrefixA', 'PrefixB'],
+        });
+        expect(fromList.cutFromModelNames, ['PrefixA', 'PrefixB']);
+
+        final fromString = GeneratorOptions.fromJson({
+          'input_folder': 'lib/swaggers',
+          'output_folder': 'lib/generated',
+          'cut_from_model_names': 'PrefixA',
+        });
+        expect(fromString.cutFromModelNames, ['PrefixA']);
+      },
+    );
   });
 
   group('SwaggerModelsGeneratorV2', () {

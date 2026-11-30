@@ -189,11 +189,10 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
         final hasOptionalBody =
             ['post', 'put', 'patch'].contains(requestType) && swaggerRequest.parameters.none((p) => p.inParameter == kBody);
 
-        final isMultipart = parameters.any((p) {
-          return p.annotations.any((p0) => p0.call([]).toString().contains('symbol=Part'));
-        });
+        final isMultipart = swaggerRequest.requestBody?.content?.isMultipart == true ||
+            parameters.any((p) => p.annotations.any((p0) => p0.code.toString().contains('symbol=Part')));
 
-        final isUrlencoded = parameters.any((p) => p.type != null && p.type!.symbol == options.urlencodedFileType);
+        final isUrlencoded = !isMultipart && (swaggerRequest.requestBody?.content?.isUrlencoded == true);
 
         var annotationPath = path;
         if (options.addBasePathToRequests) {
@@ -481,7 +480,7 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
         [],
         {
           kPath: literalString(path),
-          if (hasOptionalBody && !isUrlencoded) 'optionalBody': refer(true.toString()),
+          if (hasOptionalBody && !isUrlencoded && !isMultipart) 'optionalBody': refer(true.toString()),
           if (isUrlencoded) 'headers': refer('{contentTypeKey: formEncodedHeaders}'),
           if (includeNullQueryVars) kIncludeNullQueryVars: refer(true.toString()),
         },
@@ -749,61 +748,62 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     if (requestBody != null) {
       // MULTIPART REQUESTS
       if (requestBody.content?.isMultipart == true) {
-        var schema = requestBody.content?.schema;
+        final resolved = _resolveSchemaProperties(requestBody.content?.schema, root);
 
-        if (schema?.ref.isNotEmpty == true) {
-          schema = root.allSchemas[schema?.ref.getUnformattedRef()];
-        }
-
-        if (schema?.properties.isEmpty == true) {
+        if (resolved.properties.isEmpty) {
           result.add(
             Parameter(
               (p) => p
                 ..name = 'file'
                 ..named = true
                 ..required = true
-                ..type = Reference(
-                  options.multipartFileType,
-                )
-                ..annotations.add(
-                  refer(kPartFile.pascalCase).call([]),
-                ),
+                ..type = Reference(options.multipartFileType)
+                ..annotations.add(refer(kPartFile.pascalCase).call([])),
             ),
           );
+          return result.distinctParameters();
         }
 
-        // otherwise no request scheme is defined, we provide every param as a separate param.
-        schema?.properties.forEach((key, value) {
-          isBinary(SwaggerSchema? value) => (value?.type == 'string' && value?.format == 'binary') || value?.type == 'file';
+        resolved.properties.forEach((key, value) {
+          final isRequired = resolved.required.contains(key) && value.isNullable != true;
 
-          if ((isBinary(value) || value.type == 'array' && isBinary(value.items))) {
-            final isRequired = value.type == 'array' || schema!.required.contains(key);
-            String typeRef = isRequired ? options.multipartFileType : options.multipartFileType.makeNullable();
+          if (_isBinarySchema(value) || (value.type == 'array' && _isBinarySchema(value.items))) {
+            final paramName = SwaggerModelsGenerator.getValidatedParameterName(
+              key.replaceAll('[]', ''),
+            ).asParameterName();
 
+            final String typeRef;
             if (value.type == 'array') {
-              typeRef = 'List<$typeRef>';
+              final itemType = _binaryArrayItemType(options.multipartFileType);
+              typeRef = isRequired ? 'List<$itemType>' : 'List<$itemType>?';
+            } else {
+              final baseType = options.multipartFileType.replaceAll('?', '').trim();
+              typeRef = isRequired ? baseType : '$baseType?';
             }
-
-            final param = Parameter((p) => p
-              ..name = key.replaceAll('[]', '')
-              ..named = true
-              ..required = isRequired
-              ..type = Reference(typeRef)
-              ..annotations.add(
-                refer(kPartFile.pascalCase).call([literalString(key)]),
-              ));
-
-            result.add(param);
-          } else {
-            final typeName = _mapParameterName(value.type, value.format, modelPostfix);
 
             result.add(
               Parameter(
                 (p) => p
-                  ..name = SwaggerModelsGenerator.getValidatedParameterName(key)
+                  ..name = paramName
                   ..named = true
-                  ..required = schema!.required.contains(key)
-                  ..type = Reference(typeName.makeNullable())
+                  ..required = isRequired
+                  ..type = Reference(typeRef)
+                  ..annotations.add(
+                    refer(kPartFile.pascalCase).call([literalString(key)]),
+                  ),
+              ),
+            );
+          } else {
+            final typeName = _mapSchemaPropertyType(value, modelPostfix);
+            final typeRef = isRequired ? typeName : typeName.makeNullable();
+
+            result.add(
+              Parameter(
+                (p) => p
+                  ..name = SwaggerModelsGenerator.getValidatedParameterName(key).asParameterName()
+                  ..named = true
+                  ..required = isRequired
+                  ..type = Reference(typeRef)
                   ..annotations.add(
                     refer(kPart.pascalCase).call([literalString(key)]),
                   ),
@@ -817,23 +817,36 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
 
       // URLENCODED REQUESTS
       if (requestBody.content?.isUrlencoded == true) {
-        var schema = requestBody.content?.schema;
+        final resolved = _resolveSchemaProperties(requestBody.content?.schema, root);
 
-        if (schema?.ref.isNotEmpty == true) {
-          schema = root.allSchemas[schema?.ref.getUnformattedRef()];
-        }
-
-        schema?.properties.forEach((key, value) {
-          final typeName = _mapParameterName(value.type, value.format, modelPostfix);
+        if (resolved.properties.isEmpty) {
           result.add(
             Parameter(
               (p) => p
-                ..name = SwaggerModelsGenerator.getValidatedParameterName(key)
+                ..name = kBody
                 ..named = true
-                ..required = schema!.required.contains(key)
-                ..type = Reference(typeName.makeNullable())
+                ..required = true
+                ..type = Reference(options.urlencodedFileType)
+                ..annotations.add(refer(kBody.pascalCase).call([])),
+            ),
+          );
+          return result.distinctParameters();
+        }
+
+        resolved.properties.forEach((key, value) {
+          final isRequired = resolved.required.contains(key) && value.isNullable != true;
+          final typeName = _mapSchemaPropertyType(value, modelPostfix);
+          final typeRef = isRequired ? typeName : typeName.makeNullable();
+
+          result.add(
+            Parameter(
+              (p) => p
+                ..name = SwaggerModelsGenerator.getValidatedParameterName(key).asParameterName()
+                ..named = true
+                ..required = isRequired
+                ..type = Reference(typeRef)
                 ..annotations.add(
-                  refer(kPart.pascalCase).call([literalString(key)]),
+                  refer(kField).call([literalString(key)]),
                 ),
             ),
           );
@@ -1312,6 +1325,68 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     return _\$$className(newClient);
 ''';
     return chopperClientBody;
+  }
+
+  bool _isBinarySchema(SwaggerSchema? schema) =>
+      (schema?.type == 'string' && schema?.format == 'binary') || schema?.type == 'file';
+
+  String _binaryArrayItemType(String configuredType) {
+    final base = configuredType.replaceAll('?', '').trim();
+    if (base == 'MultipartFile' || base.endsWith('.MultipartFile')) {
+      return base;
+    }
+    // Chopper 8 PartValueFile only supports Iterable<http.MultipartFile> for multi-file arrays.
+    return 'MultipartFile';
+  }
+
+  String _mapSchemaPropertyType(SwaggerSchema schema, String modelPostfix) {
+    if (schema.type == 'array' && schema.items != null) {
+      final items = schema.items!;
+      final itemType = items.hasRef
+          ? getValidatedClassName(items.ref.getUnformattedRef())
+          : _mapParameterName(items.type, items.format, modelPostfix);
+      return itemType.asList();
+    }
+    if (schema.hasRef) {
+      return getValidatedClassName(schema.ref.getUnformattedRef());
+    }
+    return _mapParameterName(schema.type, schema.format, modelPostfix);
+  }
+
+  ({Map<String, SwaggerSchema> properties, Set<String> required}) _resolveSchemaProperties(
+    SwaggerSchema? schema,
+    SwaggerRoot root, [
+    Set<String>? visitedRefs,
+  ]) {
+    if (schema == null) {
+      return (properties: {}, required: {});
+    }
+
+    final visited = visitedRefs ?? <String>{};
+    var current = schema;
+
+    while (current.ref.isNotEmpty) {
+      final refKey = current.ref.getUnformattedRef();
+      if (!visited.add(refKey)) {
+        return (properties: {}, required: {});
+      }
+      final resolved = root.allSchemas[refKey];
+      if (resolved == null) {
+        break;
+      }
+      current = resolved;
+    }
+
+    final properties = <String, SwaggerSchema>{...current.properties};
+    final required = <String>{...current.required};
+
+    for (final subSchema in current.allOf) {
+      final subResolved = _resolveSchemaProperties(subSchema, root, visited);
+      properties.addAll(subResolved.properties);
+      required.addAll(subResolved.required);
+    }
+
+    return (properties: properties, required: required);
   }
 }
 

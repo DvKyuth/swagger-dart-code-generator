@@ -76,32 +76,61 @@ class RequestBody {
   factory RequestBody.fromJson(Map<String, dynamic> json) => _$RequestBodyFromJson(json);
 }
 
+SwaggerSchema? _schemaFromMediaType(Object? entry) {
+  if (entry is Map<String, dynamic>) {
+    final rawSchema = entry['schema'];
+    if (rawSchema is Map<String, dynamic>) {
+      return SwaggerSchema.fromJson(rawSchema);
+    }
+  }
+  return null;
+}
+
 RequestContent? _contentFromJson(Map<String, dynamic>? map) {
   if (map == null || map.isEmpty) {
     return null;
   }
 
-  if (map.containsKey('multipart/form-data') &&
-      !map.containsKey('application/json') &&
-      !map.containsKey('application/x-www-form-urlencoded')) {
-    final multipart = map['multipart/form-data']['schema'] as Map<String, dynamic>;
-
-    final requestContent = RequestContent(isMultipart: true, schema: SwaggerSchema.fromJson(multipart));
-    return requestContent;
+  MapEntry<String, dynamic>? findByMediaType(String mediaType) {
+    for (final entry in map.entries) {
+      final baseType = entry.key.split(';').first.trim().toLowerCase();
+      if (baseType == mediaType) {
+        return entry;
+      }
+    }
+    return null;
   }
 
-  if (map.containsKey('application/x-www-form-urlencoded') &&
-      !map.containsKey('application/json') &&
-      !map.containsKey('multipart/form-data')) {
-    final multipart = map['application/x-www-form-urlencoded']['schema'] as Map<String, dynamic>;
-
-    final requestContent = RequestContent(isUrlencoded: true, schema: SwaggerSchema.fromJson(multipart));
-    return requestContent;
+  final jsonEntry = findByMediaType('application/json');
+  if (jsonEntry != null) {
+    final value = jsonEntry.value;
+    if (value is Map<String, dynamic>) {
+      return RequestContent.fromJson(value);
+    }
+    return RequestContent(schema: _schemaFromMediaType(value));
   }
 
-  final content = map.values.first as Map<String, dynamic>;
+  final multipartEntry = findByMediaType('multipart/form-data');
+  if (multipartEntry != null) {
+    return RequestContent(
+      isMultipart: true,
+      schema: _schemaFromMediaType(multipartEntry.value),
+    );
+  }
 
-  return RequestContent.fromJson(content);
+  final urlencodedEntry = findByMediaType('application/x-www-form-urlencoded');
+  if (urlencodedEntry != null) {
+    return RequestContent(
+      isUrlencoded: true,
+      schema: _schemaFromMediaType(urlencodedEntry.value),
+    );
+  }
+
+  final firstValue = map.values.first;
+  if (firstValue is Map<String, dynamic>) {
+    return RequestContent.fromJson(firstValue);
+  }
+  return null;
 }
 
 @JsonSerializable()

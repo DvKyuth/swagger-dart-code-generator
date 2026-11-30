@@ -29,7 +29,7 @@ class GeneratorOptions {
     this.excludePaths = const [],
     this.inputUrls = const [],
     this.nullableModels = const [],
-    this.cutFromModelNames = '',
+    this.cutFromModelNames = const [],
     this.additionalHeaders = const [],
     this.overrideEqualsAndHashcode = true,
     this.overrideToString = true,
@@ -71,7 +71,8 @@ class GeneratorOptions {
   final String inputFolder;
   final String outputFolder;
   final List<String> classesWithNullabeLists;
-  final String cutFromModelNames;
+  @JsonKey(fromJson: _cutFromModelNamesFromJson)
+  final List<String> cutFromModelNames;
   final bool buildOnlyModels;
   final String modelPostfix;
   final List<DefaultValueMap> defaultValuesMap;
@@ -198,4 +199,14 @@ class CustomScalar {
   });
 
   Map<String, dynamic> toJson() => _$CustomScalarToJson(this);
+}
+
+List<String> _cutFromModelNamesFromJson(Object? value) {
+  if (value is List) {
+    return value.map((e) => e.toString()).toList();
+  }
+  if (value is String && value.isNotEmpty) {
+    return [value];
+  }
+  return const [];
 }

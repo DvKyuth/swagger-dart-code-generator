@@ -78,7 +78,9 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
           ?.map((e) => e as String)
           .toList() ??
       const [],
-  cutFromModelNames: json['cut_from_model_names'] as String? ?? '',
+  cutFromModelNames: json['cut_from_model_names'] == null
+      ? const []
+      : _cutFromModelNamesFromJson(json['cut_from_model_names']),
   additionalHeaders:
       (json['additional_headers'] as List<dynamic>?)
           ?.map((e) => e as String)

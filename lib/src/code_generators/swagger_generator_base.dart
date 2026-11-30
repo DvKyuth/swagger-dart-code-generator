@@ -35,7 +35,15 @@ abstract class SwaggerGeneratorBase {
 
     final words = className.split('\$');
 
-    final result = words.map((e) => e.pascalCase.split(RegExp(r'\W+|\_')).map((String str) => str.capitalize).join()).join('\$').replaceFirst(RegExp(options.cutFromModelNames), '');
+    var result = words
+        .map((e) => e.pascalCase.split(RegExp(r'\W+|\_')).map((String str) => str.capitalize).join())
+        .join('\$');
+
+    for (final pattern in options.cutFromModelNames) {
+      if (pattern.isNotEmpty) {
+        result = result.replaceFirst(RegExp(pattern), '');
+      }
+    }
 
     if (kKeyClasses.contains(result)) {
       return '$result\$';
@@ -49,7 +57,7 @@ abstract class SwaggerGeneratorBase {
       return '\$$result';
     }
 
-    return result.replaceFirst(options.cutFromModelNames, '').replaceAll('\$\$', '\$');
+    return result.replaceAll('\$\$', '\$');
   }
 
   String generateEnumName(String className, String enumName) {

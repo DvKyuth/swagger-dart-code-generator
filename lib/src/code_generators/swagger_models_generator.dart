@@ -1766,7 +1766,9 @@ $allHashComponents;
         }
 
         final content = request.requestBody?.content;
-        if (content != null) {
+        if (content != null &&
+            content.isMultipart != true &&
+            content.isUrlencoded != true) {
           final schema = content.schema;
           if (schema != null) {
             if (schema.type == kObject && schema.properties.isNotEmpty) {
