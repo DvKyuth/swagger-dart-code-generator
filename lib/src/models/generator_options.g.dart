@@ -120,6 +120,7 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
       json['urlencoded_file_type'] as String? ?? 'Map<String, String>',
   generateFirstSucceedResponse:
       json['generate_first_succeed_response'] as bool? ?? true,
+  pruneUnusedModels: json['prune_unused_models'] as bool?,
 );
 
 Map<String, dynamic> _$GeneratorOptionsToJson(
@@ -127,6 +128,7 @@ Map<String, dynamic> _$GeneratorOptionsToJson(
 ) => <String, dynamic>{
   'use_path_for_request_names': instance.usePathForRequestNames,
   'generate_first_succeed_response': instance.generateFirstSucceedResponse,
+  'prune_unused_models': instance.pruneUnusedModels,
   'with_base_url': instance.withBaseUrl,
   'add_base_path_to_requests': instance.addBasePathToRequests,
   'include_null_query_vars': instance.includeNullQueryVars,

@@ -32,8 +32,21 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
     required SwaggerRoot root,
     required String fileName,
   }) {
-    final requestBodies = <String, SwaggerSchema>{
+    final reachable = shouldPruneUnusedSchemas
+        ? getReachableSchemas(root)
+        : null;
+
+    final rawComponentRequestBodies = <String, SwaggerSchema>{
       ...?root.components?.requestBodies,
+    };
+    if (reachable != null) {
+      rawComponentRequestBodies.removeWhere(
+        (key, _) => !reachable.requestBodyKeys.contains(key),
+      );
+    }
+
+    final requestBodies = <String, SwaggerSchema>{
+      ...rawComponentRequestBodies,
       ...SwaggerModelsGeneratorV2(options).getRequestBodiesFromRequests(root),
     };
 
@@ -42,25 +55,36 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
       formattedRequestBodies['$key\$RequestBody'] = value;
     });
 
-    final responses = root.components?.responses ?? {};
+    final responses = <String, SwaggerSchema>{...?root.components?.responses};
+    if (reachable != null) {
+      responses.removeWhere((key, _) => !reachable.responseKeys.contains(key));
+    }
     final formattedResponses = <String, SwaggerSchema>{};
     responses.forEach((key, value) {
       formattedResponses['$key\$Response'] = value;
     });
 
-    final definitions = <String, SwaggerSchema>{
+    final allDefinitions = <String, SwaggerSchema>{
       ...?root.components?.schemas,
       ...root.definitions,
     };
+    final definitions = <String, SwaggerSchema>{...allDefinitions};
+    if (reachable != null) {
+      definitions.removeWhere((key, _) => !reachable.schemaKeys.contains(key));
+    }
 
-    final enumsFromRequests = generateEnumsContentFromRequests(root, fileName);
+    final enumsFromRequests = generateEnumsContentFromRequests(
+      root,
+      fileName,
+      reachableParameterKeys: reachable?.parameterKeys,
+    );
     final enumsFromResponses = generateEnumsFromSchemaMap(
       formattedResponses,
-      definitions,
+      allDefinitions,
     );
     final enumsFromRequestBodies = generateEnumsFromSchemaMap(
       formattedRequestBodies,
-      definitions,
+      allDefinitions,
     );
 
     final enumsFromClasses = definitions.entries
@@ -68,7 +92,7 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
           return generateEnumsFromClasses(
             getValidatedClassName(entry.key.pascalCase),
             entry.value,
-            definitions,
+            allDefinitions,
           );
         })
         .expand((w) => w)
@@ -124,8 +148,9 @@ ${allEnums.map((e) => e.toString()).join('\n')}
 
   List<EnumModel> generateEnumsContentFromRequests(
     SwaggerRoot swaggerRoot,
-    String fileName,
-  ) {
+    String fileName, {
+    Set<String>? reachableParameterKeys,
+  }) {
     final result = <EnumModel>[];
 
     final definedParameters = <String, SwaggerRequestParameter>{
@@ -139,6 +164,10 @@ ${allEnums.map((e) => e.toString()).join('\n')}
     };
 
     definedParameters.forEach((key, swaggerRequestParameter) {
+      if (reachableParameterKeys != null &&
+          !reachableParameterKeys.contains(key)) {
+        return;
+      }
       final enumValues =
           swaggerRequestParameter.schema?.enumValues ??
           swaggerRequestParameter.items?.enumValues ??

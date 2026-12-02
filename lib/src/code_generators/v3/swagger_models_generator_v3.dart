@@ -14,12 +14,27 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
     required String fileName,
     required List<EnumModel> allEnums,
   }) {
+    final reachable = shouldPruneUnusedSchemas
+        ? getReachableSchemas(root)
+        : null;
     final components = root.components;
-    final requestBodies = <String, SwaggerSchema>{
+    final rawComponentRequestBodies = <String, SwaggerSchema>{
       ...?components?.requestBodies,
+    };
+    if (reachable != null) {
+      rawComponentRequestBodies.removeWhere(
+        (key, _) => !reachable.requestBodyKeys.contains(key),
+      );
+    }
+
+    final requestBodies = <String, SwaggerSchema>{
+      ...rawComponentRequestBodies,
       ...SwaggerModelsGeneratorV2(options).getRequestBodiesFromRequests(root),
     };
-    final responses = components?.responses ?? {};
+    final responses = <String, SwaggerSchema>{...?components?.responses};
+    if (reachable != null) {
+      responses.removeWhere((key, _) => !reachable.responseKeys.contains(key));
+    }
 
     final formattedRequestBodies = <String, SwaggerSchema>{};
     requestBodies.forEach((key, value) {
@@ -31,9 +46,18 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
       formattedResponses['$key\$Response'] = value;
     });
 
+    final definitions = <String, SwaggerSchema>{...root.definitions};
+    final componentSchemas = <String, SwaggerSchema>{...?components?.schemas};
+    if (reachable != null) {
+      definitions.removeWhere((key, _) => !reachable.schemaKeys.contains(key));
+      componentSchemas.removeWhere(
+        (key, _) => !reachable.schemaKeys.contains(key),
+      );
+    }
+
     final allClasses = {
-      ...root.definitions,
-      ...?root.components?.schemas,
+      ...definitions,
+      ...componentSchemas,
       ...formattedResponses,
       ...formattedRequestBodies,
     };
@@ -55,11 +79,17 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
   @override
   List<String> getAllListEnumNames(SwaggerRoot root) {
     final results = <String>[];
+    final reachable = shouldPruneUnusedSchemas
+        ? getReachableSchemas(root)
+        : null;
 
     final schemas = root.components?.schemas;
 
     if (schemas != null) {
       schemas.forEach((className, schema) {
+        if (reachable != null && !reachable.schemaKeys.contains(className)) {
+          return;
+        }
         if (schema.isListEnum) {
           results.add(getValidatedClassName(className.capitalize));
         }

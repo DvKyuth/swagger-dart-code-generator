@@ -42,6 +42,7 @@ class GeneratorOptions {
     this.binaryFileType = 'List<int>',
     this.urlencodedFileType = 'Map<String, String>',
     this.generateFirstSucceedResponse = true,
+    this.pruneUnusedModels,
   });
 
   /// Build options from a JSON map.
@@ -50,6 +51,7 @@ class GeneratorOptions {
 
   final bool usePathForRequestNames;
   final bool generateFirstSucceedResponse;
+  final bool? pruneUnusedModels;
   final bool withBaseUrl;
   final bool addBasePathToRequests;
   final bool includeNullQueryVars;

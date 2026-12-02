@@ -2089,6 +2089,10 @@ $allHashComponents;
     final result = <String, SwaggerSchema>{};
 
     paths.forEach((pathKey, path) {
+      if (!isPathIncluded(pathKey)) {
+        return;
+      }
+
       path.requests.forEach((requestKey, request) {
         if (!supportedRequestTypesSet.contains(requestKey.toLowerCase())) {
           return;

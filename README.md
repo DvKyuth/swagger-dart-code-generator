@@ -116,6 +116,7 @@ targets:
 | `import_paths` | `[]` | `false` | Additional Dart import URIs added to generated files. |
 | `generate_to_json_for` | `[]` | `false` | List of model names that should generate `toJson` helpers. |
 | `scalars` | `{}` | `false` | Map of custom scalar types for string formats. See [Scalars Implementation](#scalars-implementation). |
+| `prune_unused_models` | `null` | `false` | When `null` (default), unused schemas and enums are automatically pruned whenever `include_paths` or `exclude_paths` is set. Set to `true` to always prune unreferenced models, or `false` to disable pruning. |
 
 By default, [build](https://github.com/dart-lang/build) follows [Dart's package layout conventions](https://dart.dev/tools/pub/package-layout), so only certain directories are watched for inputs. If your specifications live outside `lib/`, include them in `sources`:
 

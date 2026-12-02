@@ -368,4 +368,120 @@ paths:
       );
     },
   );
+
+  test(
+    'includePaths prunes unused models and enums end-to-end while keeping formattable Dart',
+    () {
+      const specYaml = '''
+openapi: 3.0.3
+info:
+  title: Prune API
+  version: 1.0.0
+components:
+  parameters:
+    UnusedParam:
+      name: unused
+      in: query
+      schema:
+        type: string
+        enum: [a, b]
+  schemas:
+    UsedStatus:
+      type: string
+      enum: [open, closed]
+    UsedItem:
+      type: object
+      properties:
+        status:
+          \$ref: '#/components/schemas/UsedStatus'
+    UnusedStatus:
+      type: string
+      enum: [dead, gone]
+    UnusedItem:
+      type: object
+      properties:
+        status:
+          \$ref: '#/components/schemas/UnusedStatus'
+paths:
+  /items:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                \$ref: '#/components/schemas/UsedItem'
+  /admin/unused:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                \$ref: '#/components/schemas/UnusedItem'
+''';
+      final pruneOptions = GeneratorOptions(
+        inputFolder: 'lib/swaggers',
+        outputFolder: 'lib/generated',
+        includePaths: [r'^/items$'],
+      );
+      final yamlMap = loadYaml(specYaml) as YamlMap;
+      final root = SwaggerRoot.fromJson(yamlMap.toMap());
+      final allEnums = codeGenerator.generateAllEnums(
+        root: root,
+        fileName: 'prune',
+        options: pruneOptions,
+      );
+      final enumsCode = codeGenerator.generateEnums(
+        root,
+        'prune',
+        allEnums,
+        pruneOptions,
+      );
+      final models = codeGenerator.generateModels(
+        root,
+        'prune',
+        pruneOptions,
+        allEnums,
+      );
+      final requests = codeGenerator.generateRequests(
+        root,
+        'Prune',
+        'prune',
+        pruneOptions,
+        allEnums,
+      );
+      final imports = codeGenerator.generateImportsContent(
+        'prune',
+        models.contains('@JsonSerializable'),
+        pruneOptions.buildOnlyModels,
+        enumsCode.isNotEmpty,
+        pruneOptions.separateModels,
+        pruneOptions,
+        hasModelsFile: models.trim().isNotEmpty,
+      );
+      final converter = codeGenerator.generateCustomJsonConverter(
+        'prune',
+        pruneOptions,
+      );
+      final dateToJson = codeGenerator.generateDateToJson(pruneOptions);
+
+      expect(models, contains('class UsedItem'));
+      expect(models, isNot(contains('UnusedItem')));
+      expect(enumsCode, contains('enum UsedStatus'));
+      expect(enumsCode, isNot(contains('UnusedStatus')));
+      expect(enumsCode, isNot(contains('UnusedParam')));
+      expect(requests, contains('getItems'));
+      expect(requests, isNot(contains('getAdminUnused')));
+      expect(
+        () => formatter.format(
+          '$imports\n$requests\n$models\n$converter\n$dateToJson',
+        ),
+        returnsNormally,
+      );
+      expect(() => formatter.format(enumsCode), returnsNormally);
+    },
+  );
 }

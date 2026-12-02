@@ -13,7 +13,13 @@ class SwaggerModelsGeneratorV2 extends SwaggerModelsGenerator {
     required String fileName,
     required List<EnumModel> allEnums,
   }) {
+    final reachable = shouldPruneUnusedSchemas
+        ? getReachableSchemas(root)
+        : null;
     final definitions = Map<String, SwaggerSchema>.from(root.definitions);
+    if (reachable != null) {
+      definitions.removeWhere((key, _) => !reachable.schemaKeys.contains(key));
+    }
     return generateBase(
       root: root,
       fileName: fileName,
@@ -26,8 +32,14 @@ class SwaggerModelsGeneratorV2 extends SwaggerModelsGenerator {
   @override
   List<String> getAllListEnumNames(SwaggerRoot root) {
     final results = <String>[];
+    final reachable = shouldPruneUnusedSchemas
+        ? getReachableSchemas(root)
+        : null;
 
     root.definitions.forEach((className, definition) {
+      if (reachable != null && !reachable.schemaKeys.contains(className)) {
+        return;
+      }
       if (definition.isListEnum) {
         results.add(getValidatedClassName(className.capitalize));
       }

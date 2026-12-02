@@ -557,5 +557,217 @@ void main() {
         expect(root.definitions, isEmpty);
       },
     );
+
+    test(
+      'prunes unused schemas, requestBodies, responses, and enums when includePaths or excludePaths is set',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'KeepReq': {
+                'type': 'object',
+                'properties': {
+                  'nested': {'\$ref': '#/components/schemas/TransitiveChild'},
+                  'status': {'\$ref': '#/components/schemas/KeepEnum'},
+                },
+              },
+              'TransitiveChild': {
+                'type': 'object',
+                'allOf': [
+                  {'\$ref': '#/components/schemas/AllOfBase'},
+                ],
+                'additionalProperties': {
+                  '\$ref': '#/components/schemas/MapValue',
+                },
+              },
+              'AllOfBase': {
+                'type': 'object',
+                'properties': {
+                  'selfRef': {'\$ref': '#/components/schemas/AllOfBase'},
+                },
+              },
+              'MapValue': {
+                'type': 'object',
+                'properties': {
+                  'val': {'type': 'string'},
+                },
+              },
+              'KeepEnum': {
+                'type': 'string',
+                'enum': ['active', 'inactive'],
+              },
+              'OverrideModel': {
+                'type': 'object',
+                'properties': {
+                  'custom': {'type': 'string'},
+                },
+              },
+              'DropOnlyModel': {
+                'type': 'object',
+                'properties': {
+                  'unused': {'\$ref': '#/components/schemas/DropEnum'},
+                },
+              },
+              'DropEnum': {
+                'type': 'string',
+                'enum': ['dead', 'gone'],
+              },
+            },
+            'requestBodies': {
+              'KeepBody': {
+                'content': {
+                  'application/json': {
+                    'schema': {'\$ref': '#/components/schemas/KeepReq'},
+                  },
+                },
+              },
+              'DropBody': {
+                'content': {
+                  'application/json': {
+                    'schema': {'\$ref': '#/components/schemas/DropOnlyModel'},
+                  },
+                },
+              },
+            },
+            'responses': {
+              'KeepResp': {
+                'description': 'OK',
+                'content': {
+                  'application/json': {
+                    'schema': {'\$ref': '#/components/schemas/TransitiveChild'},
+                  },
+                },
+              },
+              'DropResp': {
+                'description': 'Dropped',
+                'content': {
+                  'application/json': {
+                    'schema': {'\$ref': '#/components/schemas/DropOnlyModel'},
+                  },
+                },
+              },
+            },
+          },
+          'paths': {
+            '/v1/keep': {
+              'post': {
+                'requestBody': {'\$ref': '#/components/requestBodies/KeepBody'},
+                'responses': {
+                  '200': {'\$ref': '#/components/responses/KeepResp'},
+                },
+              },
+            },
+            '/v1/drop': {
+              'post': {
+                'requestBody': {
+                  'content': {
+                    'application/json': {
+                      'schema': {
+                        'type': 'object',
+                        'properties': {
+                          'dropField': {'type': 'string'},
+                        },
+                      },
+                    },
+                  },
+                },
+                'responses': {
+                  '200': {'\$ref': '#/components/responses/DropResp'},
+                },
+              },
+            },
+          },
+        });
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          includePaths: [r'^/v1/keep$'],
+          responseOverrideValueMap: [
+            ResponseOverrideValueMap(
+              url: '/v1/keep',
+              method: 'POST',
+              overriddenValue: 'OverrideModel',
+            ),
+          ],
+        );
+
+        final generator = SwaggerModelsGeneratorV3(options);
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+        );
+
+        expect(output, contains('class KeepReq'));
+        expect(output, contains('class TransitiveChild'));
+        expect(output, contains('class AllOfBase'));
+        expect(output, contains('class MapValue'));
+        expect(output, contains('class OverrideModel'));
+        expect(output, isNot(contains('DropOnlyModel')));
+        expect(output, isNot(contains('DropBody')));
+        expect(output, isNot(contains('DropResp')));
+        expect(output, isNot(contains('V1DropPost\$RequestBody')));
+
+        // Explicit pruneUnusedModels: false keeps all schemas
+        final disabledOptions = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          includePaths: [r'^/v1/keep$'],
+          pruneUnusedModels: false,
+        );
+        final disabledOutput = SwaggerModelsGeneratorV3(
+          disabledOptions,
+        ).generate(root: root, fileName: 'api', allEnums: <EnumModel>[]);
+        expect(disabledOutput, contains('class DropOnlyModel'));
+      },
+    );
+
+    test(
+      'Swagger 2.0 prunes unused definitions and pruneUnusedModels=true prunes without path filters',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'swagger': '2.0',
+          'definitions': {
+            'UsedDef': {
+              'type': 'object',
+              'properties': {
+                'id': {'type': 'integer'},
+              },
+            },
+            'UnusedDef': {
+              'type': 'object',
+              'properties': {
+                'secret': {'type': 'string'},
+              },
+            },
+          },
+          'paths': {
+            '/used': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'schema': {'\$ref': '#/definitions/UsedDef'},
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        final output = SwaggerModelsGeneratorV2(
+          GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            pruneUnusedModels: true,
+          ),
+        ).generate(root: root, fileName: 'api', allEnums: <EnumModel>[]);
+
+        expect(output, contains('class UsedDef'));
+        expect(output, isNot(contains('UnusedDef')));
+      },
+    );
   });
 }

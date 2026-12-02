@@ -1,5 +1,6 @@
 import 'package:recase/recase.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/constants.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/schema_reachability.dart';
 import 'package:swagger_dart_code_generator/src/exception_words.dart';
 import 'package:swagger_dart_code_generator/src/extensions/string_extension.dart';
 import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
@@ -53,6 +54,21 @@ abstract class SwaggerGeneratorBase {
     }
     return true;
   }
+
+  /// Whether unused schemas and enums should be pruned.
+  bool get shouldPruneUnusedSchemas =>
+      options.pruneUnusedModels ??
+      (options.includePaths.isNotEmpty || options.excludePaths.isNotEmpty);
+
+  /// Computes all schema, requestBody, response, and parameter keys reachable
+  /// from included endpoints.
+  ReachableSchemaSet getReachableSchemas(SwaggerRoot root) =>
+      collectReachableSchemas(
+        root: root,
+        options: options,
+        isPathIncluded: isPathIncluded,
+        getValidatedClassName: getValidatedClassName,
+      );
 
   /// Returns whether [className] matches any `classes_with_nullabe_lists` pattern.
   bool hasNullableList(String className) {

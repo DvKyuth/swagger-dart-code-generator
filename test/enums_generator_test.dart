@@ -193,6 +193,20 @@ void main() {
             },
           },
           'paths': {
+            '/public/child': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {'\$ref': '#/components/schemas/Child'},
+                      },
+                    },
+                  },
+                },
+              },
+            },
             '/internal/test': {
               'get': {
                 'parameters': [
@@ -349,6 +363,20 @@ void main() {
             },
           },
           'paths': {
+            '/public/child': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {'\$ref': '#/components/schemas/Child'},
+                      },
+                    },
+                  },
+                },
+              },
+            },
             '/internal/test': {
               'get': {
                 'parameters': [
