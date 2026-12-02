@@ -1194,5 +1194,330 @@ void main() {
         },
       );
     });
+
+    group('Enum path parameters', () {
+      test('supports direct \$ref enum in path parameter', () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'OwnerType': {
+                'type': 'string',
+                'enum': ['DRIVER', 'MERCHANT'],
+              },
+            },
+          },
+          'paths': {
+            '/wallet/{ownerType}/{ownerId}': {
+              'get': {
+                'parameters': [
+                  {
+                    'name': 'ownerType',
+                    'in': 'path',
+                    'required': true,
+                    'schema': {'\$ref': '#/components/schemas/OwnerType'},
+                  },
+                  {
+                    'name': 'ownerId',
+                    'in': 'path',
+                    'required': true,
+                    'schema': {'type': 'string'},
+                  },
+                ],
+                'responses': {
+                  '200': {'description': 'OK'},
+                },
+              },
+            },
+          },
+        });
+
+        final enumsGen = SwaggerEnumsGeneratorV3(options);
+        final allEnums = enumsGen.generateAllEnums(fileName: 'api', root: root);
+        final output = SwaggerRequestsGenerator(options).generate(
+          swaggerRoot: root,
+          className: 'ApiClient',
+          fileName: 'api',
+          allEnums: allEnums,
+        );
+
+        expect(output, contains('required enums.OwnerType? ownerType'));
+        expect(output, contains('ownerType : ownerType?.value?.toString()'));
+        expect(output, contains("@Path('ownerType') required String? ownerType"));
+      });
+
+      test('supports allOf-wrapped enum \$ref in path parameter', () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'AttachmentPath': {
+                'type': 'string',
+                'enum': ['store', 'merchant'],
+              },
+              'AttachmentType': {
+                'type': 'string',
+                'enum': ['TIN', 'Image'],
+              },
+            },
+          },
+          'paths': {
+            '/merchant/sale/file/{path}/{type}': {
+              'post': {
+                'parameters': [
+                  {
+                    'name': 'path',
+                    'in': 'path',
+                    'required': true,
+                    'schema': {
+                      'allOf': [
+                        {'\$ref': '#/components/schemas/AttachmentPath'},
+                      ],
+                    },
+                  },
+                  {
+                    'name': 'type',
+                    'in': 'path',
+                    'required': true,
+                    'schema': {
+                      'allOf': [
+                        {'\$ref': '#/components/schemas/AttachmentType'},
+                      ],
+                    },
+                  },
+                ],
+                'responses': {
+                  '200': {'description': 'OK'},
+                },
+              },
+            },
+          },
+        });
+
+        final enumsGen = SwaggerEnumsGeneratorV3(options);
+        final allEnums = enumsGen.generateAllEnums(fileName: 'api', root: root);
+        final output = SwaggerRequestsGenerator(options).generate(
+          swaggerRoot: root,
+          className: 'ApiClient',
+          fileName: 'api',
+          allEnums: allEnums,
+        );
+
+        expect(output, contains('required enums.AttachmentPath? path'));
+        expect(output, contains('required enums.AttachmentType? type'));
+        expect(output, contains('path : path?.value?.toString()'));
+        expect(output, contains('type : type?.value?.toString()'));
+        expect(output, contains("@Path('path') required String? path"));
+        expect(output, contains("@Path('type') required String? type"));
+        expect(output, isNot(contains('Object? path')));
+        expect(output, isNot(contains('Object? type')));
+      });
+
+      test(
+        'supports oneOf and OpenAPI 3.1 nullable anyOf enum \$ref in path parameter',
+        () {
+          final root = SwaggerRoot.fromJson({
+            'openapi': '3.1.0',
+            'components': {
+              'schemas': {
+                'Scope': {
+                  'type': 'string',
+                  'enum': ['public', 'private'],
+                },
+                'Format': {
+                  'type': 'string',
+                  'enum': ['json', 'csv'],
+                },
+              },
+            },
+            'paths': {
+              '/export/{scope}/{format}': {
+                'get': {
+                  'parameters': [
+                    {
+                      'name': 'scope',
+                      'in': 'path',
+                      'required': true,
+                      'schema': {
+                        'oneOf': [
+                          {'\$ref': '#/components/schemas/Scope'},
+                        ],
+                      },
+                    },
+                    {
+                      'name': 'format',
+                      'in': 'path',
+                      'required': true,
+                      'schema': {
+                        'anyOf': [
+                          {'\$ref': '#/components/schemas/Format'},
+                          {'type': 'null'},
+                        ],
+                      },
+                    },
+                  ],
+                  'responses': {
+                    '200': {'description': 'OK'},
+                  },
+                },
+              },
+            },
+          });
+
+          final enumsGen = SwaggerEnumsGeneratorV3(options);
+          final allEnums = enumsGen.generateAllEnums(
+            fileName: 'api',
+            root: root,
+          );
+          final output = SwaggerRequestsGenerator(options).generate(
+            swaggerRoot: root,
+            className: 'ApiClient',
+            fileName: 'api',
+            allEnums: allEnums,
+          );
+
+          expect(output, contains('required enums.Scope? scope'));
+          expect(output, contains('required enums.Format? format'));
+          expect(output, contains('scope : scope?.value?.toString()'));
+          expect(output, contains('format : format?.value?.toString()'));
+          expect(output, contains("@Path('scope') required String? scope"));
+          expect(output, contains("@Path('format') required String? format"));
+        },
+      );
+
+      test(
+        'aligns inline string and integer path enum names between enum and request generators',
+        () {
+          final root = SwaggerRoot.fromJson({
+            'openapi': '3.0.0',
+            'paths': {
+              '/v1/item-groups/{item_type}/{version_num}': {
+                'get': {
+                  'parameters': [
+                    {
+                      'name': 'item_type',
+                      'in': 'path',
+                      'required': true,
+                      'schema': {
+                        'type': 'string',
+                        'enum': ['book', 'music'],
+                      },
+                    },
+                    {
+                      'name': 'version_num',
+                      'in': 'path',
+                      'required': true,
+                      'schema': {
+                        'type': 'integer',
+                        'enum': [1, 2],
+                      },
+                    },
+                  ],
+                  'responses': {
+                    '200': {'description': 'OK'},
+                  },
+                },
+              },
+            },
+          });
+
+          final enumsGen = SwaggerEnumsGeneratorV3(options);
+          final allEnums = enumsGen.generateAllEnums(
+            fileName: 'api',
+            root: root,
+          );
+          final enumsOutput = enumsGen.generate(
+            root: root,
+            fileName: 'api',
+            allEnums: allEnums,
+          );
+          final requestsOutput = SwaggerRequestsGenerator(options).generate(
+            swaggerRoot: root,
+            className: 'ApiClient',
+            fileName: 'api',
+            allEnums: allEnums,
+          );
+
+          expect(allEnums.length, 2);
+          for (final enumModel in allEnums) {
+            expect(enumsOutput, contains('enum ${enumModel.name}'));
+            expect(requestsOutput, contains('enums.${enumModel.name}?'));
+          }
+          expect(
+            requestsOutput,
+            contains('itemType : itemType?.value?.toString()'),
+          );
+          expect(
+            requestsOutput,
+            contains('versionNum : versionNum?.value?.toString()'),
+          );
+          expect(
+            requestsOutput,
+            contains("@Path('item_type') required String? itemType"),
+          );
+          expect(
+            requestsOutput,
+            contains("@Path('version_num') required String? versionNum"),
+          );
+        },
+      );
+
+      test(
+        'supports \$ref to components.parameters with inline enum in path parameter',
+        () {
+          final root = SwaggerRoot.fromJson({
+            'openapi': '3.0.0',
+            'components': {
+              'parameters': {
+                'RegionParam': {
+                  'name': 'region',
+                  'in': 'path',
+                  'required': true,
+                  'schema': {
+                    'type': 'string',
+                    'enum': ['us', 'eu'],
+                  },
+                },
+              },
+            },
+            'paths': {
+              '/stores/{region}': {
+                'get': {
+                  'parameters': [
+                    {'\$ref': '#/components/parameters/RegionParam'},
+                  ],
+                  'responses': {
+                    '200': {'description': 'OK'},
+                  },
+                },
+              },
+            },
+          });
+
+          final enumsGen = SwaggerEnumsGeneratorV3(options);
+          final allEnums = enumsGen.generateAllEnums(
+            fileName: 'api',
+            root: root,
+          );
+          final requestsOutput = SwaggerRequestsGenerator(options).generate(
+            swaggerRoot: root,
+            className: 'ApiClient',
+            fileName: 'api',
+            allEnums: allEnums,
+          );
+
+          expect(allEnums.map((e) => e.name), ['RegionParam']);
+          expect(requestsOutput, contains('required enums.RegionParam? region'));
+          expect(
+            requestsOutput,
+            contains('region : region?.value?.toString()'),
+          );
+          expect(
+            requestsOutput,
+            contains("@Path('region') required String? region"),
+          );
+        },
+      );
+    });
   });
 }

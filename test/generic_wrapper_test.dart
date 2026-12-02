@@ -373,9 +373,10 @@ void main() {
           genericWrappers: wrappers,
         );
 
-        // Unreachable nullable schema did not make ResponseOf<T>.data nullable
-        expect(models, contains('required this.data,'));
-        expect(models, contains('final T data;'));
+        // Unreachable nullable schema did not make ResponseOf<T>.data non-nullable
+        // and by default generic wrapper fields are nullable (safe against data: null)
+        expect(models, contains('this.data,'));
+        expect(models, contains('final T? data;'));
 
         // Concrete divergent wrapper references collapsed generic type, not removed class
         expect(models, contains('class ResponseOfIPaginateOfRatingIssueDto'));
@@ -474,7 +475,7 @@ void main() {
     );
 
     test(
-      'preserves per-schema nullability on non-list generic wrappers (ResponseOf<T> vs ResponseOf<T?>)',
+      'generates nullable generic field by default (safe against runtime data: null) and respects nullable: false when configured',
       () {
         final root = SwaggerRoot.fromJson({
           'openapi': '3.0.0',
@@ -488,22 +489,6 @@ void main() {
                       'application/json': {
                         'schema': {
                           r'$ref': '#/components/schemas/ResponseOfOrderDto',
-                        },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-            '/orders/note': {
-              'get': {
-                'responses': {
-                  '200': {
-                    'description': 'OK',
-                    'content': {
-                      'application/json': {
-                        'schema': {
-                          r'$ref': '#/components/schemas/ResponseOfNullableString',
                         },
                       },
                     },
@@ -528,18 +513,11 @@ void main() {
                   'data': {r'$ref': '#/components/schemas/OrderDto'},
                 },
               },
-              'ResponseOfNullableString': {
-                'type': 'object',
-                'properties': {
-                  'success': {'type': 'boolean'},
-                  'data': {'type': 'string', 'nullable': true},
-                },
-              },
             },
           },
         });
 
-        final options = GeneratorOptions(
+        final defaultOptions = GeneratorOptions(
           inputFolder: 'lib/swaggers',
           outputFolder: 'lib/generated',
           genericWrappers: const [
@@ -551,43 +529,47 @@ void main() {
           ],
         );
 
-        final wrappers = analyzeGenericWrappers(
+        final defaultWrappers = analyzeGenericWrappers(
           root: root,
-          options: options,
+          options: defaultOptions,
           getValidatedClassName: (s) => s,
           enumNames: const {},
         );
-
-        final models = SwaggerModelsGeneratorV3(options).generate(
+        final defaultModels = SwaggerModelsGeneratorV3(defaultOptions).generate(
           root: root,
           fileName: 'api',
           allEnums: <EnumModel>[],
-          genericWrappers: wrappers,
+          genericWrappers: defaultWrappers,
         );
-        expect(models, contains('required this.data,'));
-        expect(models, contains('final T data;'));
+        expect(defaultModels, contains('this.data,'));
+        expect(defaultModels, contains('final T? data;'));
 
-        final requests = SwaggerRequestsGenerator(options).generate(
-          swaggerRoot: root,
-          className: 'ApiClient',
+        final nonNullOptions = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          genericWrappers: const [
+            GenericWrapperConfig(
+              name: 'ResponseOf',
+              pattern: r'^ResponseOf(.+)$',
+              genericField: 'data',
+              nullable: false,
+            ),
+          ],
+        );
+        final nonNullWrappers = analyzeGenericWrappers(
+          root: root,
+          options: nonNullOptions,
+          getValidatedClassName: (s) => s,
+          enumNames: const {},
+        );
+        final nonNullModels = SwaggerModelsGeneratorV3(nonNullOptions).generate(
+          root: root,
           fileName: 'api',
           allEnums: <EnumModel>[],
-          genericWrappers: wrappers,
+          genericWrappers: nonNullWrappers,
         );
-        expect(
-          requests,
-          contains('Future<chopper.Response<ResponseOf<OrderDto>>>'),
-        );
-        expect(
-          requests,
-          contains('Future<chopper.Response<ResponseOf<String?>>>'),
-        );
-        expect(
-          requests,
-          contains(
-            'generatedMapping.putIfAbsent(ResponseOf<String?>, () => (json) => ResponseOf<String?>.fromJson(json, (v) => v == null ? null : v as String));',
-          ),
-        );
+        expect(nonNullModels, contains('required this.data,'));
+        expect(nonNullModels, contains('final T data;'));
       },
     );
   });

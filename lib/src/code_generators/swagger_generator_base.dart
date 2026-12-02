@@ -7,6 +7,7 @@ import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
 import 'package:swagger_dart_code_generator/src/models/swagger_enum.dart';
 import 'package:swagger_dart_code_generator/src/swagger_models/requests/swagger_request.dart';
 import 'package:swagger_dart_code_generator/src/swagger_models/requests/swagger_request_parameter.dart';
+import 'package:swagger_dart_code_generator/src/swagger_models/responses/swagger_schema.dart';
 import 'package:swagger_dart_code_generator/src/swagger_models/swagger_path.dart';
 import 'package:swagger_dart_code_generator/src/swagger_models/swagger_root.dart';
 
@@ -192,6 +193,68 @@ abstract class SwaggerGeneratorBase {
     return jsonKey;
   }
 
+  /// Unwraps nullable unions and single-branch `allOf`/`oneOf`/`anyOf` wrappers
+  /// on a parameter schema to expose its underlying type or `$ref`.
+  SwaggerSchema? resolveEffectiveParameterSchema(SwaggerSchema? schema) {
+    if (schema == null) {
+      return null;
+    }
+
+    var current = schema;
+    final visited = Set<SwaggerSchema>.identity();
+
+    while (visited.add(current)) {
+      final nullableBranch = current.unwrappedNullableUnion;
+      if (nullableBranch != null) {
+        current = nullableBranch;
+        continue;
+      }
+
+      if (current.type.isEmpty &&
+          !current.hasRef &&
+          current.enumValues.isEmpty &&
+          current.properties.isEmpty) {
+        if (current.allOf.length == 1) {
+          current = current.allOf.first;
+          continue;
+        }
+        if (current.oneOf.length == 1) {
+          current = current.oneOf.first;
+          continue;
+        }
+        if (current.anyOf.length == 1) {
+          current = current.anyOf.first;
+          continue;
+        }
+      }
+
+      break;
+    }
+
+    return current;
+  }
+
+  /// Extracts inline enum values from [parameter] or its [effectiveSchema].
+  List<String> extractParameterEnumValues(
+    SwaggerRequestParameter parameter,
+    SwaggerSchema? effectiveSchema,
+  ) {
+    if (parameter.enumValues.isNotEmpty) {
+      return parameter.enumValues;
+    }
+    if (effectiveSchema != null && effectiveSchema.enumValues.isNotEmpty) {
+      return effectiveSchema.enumValues;
+    }
+    if (effectiveSchema?.items != null &&
+        effectiveSchema!.items!.enumValues.isNotEmpty) {
+      return effectiveSchema.items!.enumValues;
+    }
+    if (parameter.items != null && parameter.items!.enumValues.isNotEmpty) {
+      return parameter.items!.enumValues;
+    }
+    return const [];
+  }
+
   List<SwaggerEnum> getEnumsFromRequests(SwaggerRoot swaggerRoot) {
     final enums = <SwaggerEnum>[];
     final seenNames = <String>{};
@@ -231,10 +294,13 @@ abstract class SwaggerGeneratorBase {
             continue;
           }
 
-          final enumValues =
-              swaggerRequestParameter.schema?.enumValues ??
-              swaggerRequestParameter.items?.enumValues ??
-              swaggerRequestParameter.enumValues;
+          final effectiveSchema = resolveEffectiveParameterSchema(
+            swaggerRequestParameter.schema,
+          );
+          final enumValues = extractParameterEnumValues(
+            swaggerRequestParameter,
+            effectiveSchema,
+          );
 
           if (enumValues.isNotEmpty) {
             seenNames.add(name);
@@ -242,6 +308,8 @@ abstract class SwaggerGeneratorBase {
               SwaggerEnum(
                 name: name,
                 isInteger:
+                    kIntegerTypesSet.contains(effectiveSchema?.type) ||
+                    kIntegerTypesSet.contains(effectiveSchema?.items?.type) ||
                     kIntegerTypesSet.contains(
                       swaggerRequestParameter.schema?.type,
                     ) ||
@@ -249,7 +317,9 @@ abstract class SwaggerGeneratorBase {
                       swaggerRequestParameter.items?.type,
                     ) ||
                     kIntegerTypesSet.contains(swaggerRequestParameter.type),
-                defaultValue: swaggerRequestParameter.schema?.defaultValue,
+                defaultValue:
+                    effectiveSchema?.defaultValue ??
+                    swaggerRequestParameter.schema?.defaultValue,
               ),
             );
           }

@@ -182,14 +182,23 @@ ${typedefLines.join('\n')}
           !reachableParameterKeys.contains(key)) {
         return;
       }
-      final enumValues =
-          swaggerRequestParameter.schema?.enumValues ??
-          swaggerRequestParameter.items?.enumValues ??
-          swaggerRequestParameter.enumValues;
+      final effectiveSchema = resolveEffectiveParameterSchema(
+        swaggerRequestParameter.schema,
+      );
+      final enumValues = extractParameterEnumValues(
+        swaggerRequestParameter,
+        effectiveSchema,
+      );
 
-      final enumNames = swaggerRequestParameter.schema?.enumNames ?? [];
+      final enumNames = (effectiveSchema?.enumNames?.isNotEmpty == true)
+          ? effectiveSchema!.enumNames!
+          : (effectiveSchema?.items?.enumNames?.isNotEmpty == true)
+          ? effectiveSchema!.items!.enumNames!
+          : (swaggerRequestParameter.schema?.enumNames ?? <String>[]);
 
       final isInteger =
+          kIntegerTypesSet.contains(effectiveSchema?.type) ||
+          kIntegerTypesSet.contains(effectiveSchema?.items?.type) ||
           kIntegerTypesSet.contains(swaggerRequestParameter.schema?.type) ||
           kIntegerTypesSet.contains(swaggerRequestParameter.items?.type) ||
           kIntegerTypesSet.contains(swaggerRequestParameter.type) ||
@@ -244,9 +253,17 @@ ${typedefLines.join('\n')}
         }
 
         for (final rawParameter in parameters) {
-          final swaggerRequestParameter = rawParameter.ref.isNotEmpty
-              ? (definedParameters[rawParameter.ref.getUnformattedRef()] ??
-                    rawParameter)
+          final refKey = rawParameter.ref.isNotEmpty
+              ? rawParameter.ref.getUnformattedRef()
+              : '';
+          if (refKey.isNotEmpty &&
+              definedParameters.containsKey(refKey) &&
+              !schemasMap.containsKey(refKey)) {
+            continue;
+          }
+
+          final swaggerRequestParameter = refKey.isNotEmpty
+              ? (definedParameters[refKey] ?? rawParameter)
               : rawParameter;
 
           final name = generateRequestEnumName(
@@ -255,20 +272,23 @@ ${typedefLines.join('\n')}
             swaggerRequestParameter.name,
           );
 
-          final List<String> enumValues;
+          final effectiveSchema = resolveEffectiveParameterSchema(
+            swaggerRequestParameter.schema,
+          );
+          final enumValues = extractParameterEnumValues(
+            swaggerRequestParameter,
+            effectiveSchema,
+          );
 
-          if (swaggerRequestParameter.enumValues.isNotEmpty) {
-            enumValues = swaggerRequestParameter.enumValues;
-          } else {
-            enumValues =
-                swaggerRequestParameter.schema?.enumValues ??
-                swaggerRequestParameter.items?.enumValues ??
-                [];
-          }
-
-          final enumNames = swaggerRequestParameter.schema?.enumNames ?? [];
+          final enumNames = (effectiveSchema?.enumNames?.isNotEmpty == true)
+              ? effectiveSchema!.enumNames!
+              : (effectiveSchema?.items?.enumNames?.isNotEmpty == true)
+              ? effectiveSchema!.items!.enumNames!
+              : (swaggerRequestParameter.schema?.enumNames ?? <String>[]);
 
           final isInteger =
+              kIntegerTypesSet.contains(effectiveSchema?.type) ||
+              kIntegerTypesSet.contains(effectiveSchema?.items?.type) ||
               kIntegerTypesSet.contains(swaggerRequestParameter.schema?.type) ||
               kIntegerTypesSet.contains(swaggerRequestParameter.items?.type) ||
               kIntegerTypesSet.contains(swaggerRequestParameter.type) ||

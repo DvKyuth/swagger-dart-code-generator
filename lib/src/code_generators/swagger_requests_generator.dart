@@ -958,23 +958,17 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     required String path,
     required String requestType,
   }) {
-    final pathString = path
-        .split('/')
-        .map((e) => e.replaceAll('}', '').replaceAll('{', '').pascalCase)
-        .join();
-
-    final result = getValidatedClassName(
-      '$pathString ${requestType.pascalCase} $parameterName',
-    );
-
-    return result.asEnum();
+    return generateRequestEnumName(path, requestType, parameterName).asEnum();
   }
 
   bool _isEnumRefParameter(
     SwaggerRequestParameter parameter,
     SwaggerRoot root,
   ) {
+    final effectiveSchema = resolveEffectiveParameterSchema(parameter.schema);
     final refs = [
+      effectiveSchema?.items?.ref.getUnformattedRef(),
+      effectiveSchema?.ref.getUnformattedRef(),
       parameter.schema?.items?.ref.getUnformattedRef(),
       parameter.schema?.ref.getUnformattedRef(),
       parameter.items?.ref.getUnformattedRef(),
@@ -1003,23 +997,30 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     required Map<String, SwaggerRequestParameter> definedParameters,
     Set<String>? allEnumNamesSet,
   }) {
-    final format = parameter.format ?? parameter.schema?.format ?? '';
+    final effectiveSchema = resolveEffectiveParameterSchema(parameter.schema);
+    final format =
+        parameter.format ??
+        effectiveSchema?.format ??
+        parameter.schema?.format ??
+        '';
     final enumNamesSet = allEnumNamesSet ?? allEnums.map((e) => e.name).toSet();
     final allSchemas = _allSchemasFor(root);
 
-    if (parameter.items?.enumValues.isNotEmpty == true ||
-        parameter.schema?.enumValues.isNotEmpty == true ||
-        parameter.enumValues.isNotEmpty) {
+    if (extractParameterEnumValues(parameter, effectiveSchema).isNotEmpty) {
+      final isArray =
+          parameter.type == kArray || effectiveSchema?.type == kArray;
+
       if (definedParameters.containsValue(parameter)) {
         final neededKey =
             definedParameters.entries
                 .firstWhereOrNull((e) => e.value == parameter)
                 ?.key ??
             '';
-        return getValidatedClassName(neededKey).asEnum();
+        final enumType = getValidatedClassName(neededKey).asEnum();
+        return isArray ? enumType.asList() : enumType;
       }
 
-      if (parameter.type == kArray || parameter.schema?.type == kArray) {
+      if (isArray) {
         final result = _getEnumParameterTypeName(
           parameterName: parameter.name,
           path: path,
@@ -1057,69 +1058,67 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
       return (getValidatedClassName(parameter.items!.ref.getRef()) +
               modelPostfix)
           .asList();
-    } else if (parameter.schema?.items?.hasRef == true) {
+    } else if (effectiveSchema?.items?.hasRef == true) {
       if (_isEnumRefParameter(parameter, root)) {
-        return parameter.schema!.items!.ref
+        return effectiveSchema!.items!.ref
             .getRef()
             .asEnum()
             .asList()
             .makeNullable();
       }
 
-      var className = parameter.schema!.items!.ref.getRef();
+      var className = effectiveSchema!.items!.ref.getRef();
 
       if (enumNamesSet.contains(className)) {
         className = 'enums.$className';
       }
 
       return (className + modelPostfix).asList();
-    } else if (parameter.schema?.hasRef == true) {
+    } else if (effectiveSchema?.hasRef == true) {
       if (_isEnumRefParameter(parameter, root)) {
-        return parameter.schema!.ref.getRef().asEnum();
+        return effectiveSchema!.ref.getRef().asEnum();
       }
 
-      if (_isEnumRef(parameter.schema!.ref.getUnformattedRef(), root)) {
-        return parameter.schema!.ref.getRef().asEnum();
+      if (_isEnumRef(effectiveSchema!.ref.getUnformattedRef(), root)) {
+        return effectiveSchema.ref.getRef().asEnum();
       }
 
-      if (parameter.schema!.items != null || parameter.schema!.type == kArray) {
-        return (parameter.schema!.ref.getRef() + modelPostfix).asList();
+      if (effectiveSchema.items != null || effectiveSchema.type == kArray) {
+        return (effectiveSchema.ref.getRef() + modelPostfix).asList();
       }
 
-      final ref = parameter.schema?.ref;
+      final ref = effectiveSchema.ref;
 
-      if (ref != null) {
-        final neededSchema = allSchemas[ref.getUnformattedRef()];
+      final neededSchema = allSchemas[ref.getUnformattedRef()];
 
-        if (neededSchema != null &&
-            neededSchema.type != 'object' &&
-            kBasicTypesMap.containsKey(neededSchema.type)) {
-          return _mapParameterName(
-            neededSchema.type,
-            neededSchema.format,
-            modelPostfix,
-          );
-        }
+      if (neededSchema != null &&
+          neededSchema.type != 'object' &&
+          kBasicTypesMap.containsKey(neededSchema.type)) {
+        return _mapParameterName(
+          neededSchema.type,
+          neededSchema.format,
+          modelPostfix,
+        );
       }
 
-      return parameter.schema!.ref.getRef() + modelPostfix;
-    } else if (parameter.schema?.type == kArray &&
-        parameter.schema?.items?.type.isNotEmpty == true) {
+      return effectiveSchema.ref.getRef() + modelPostfix;
+    } else if (effectiveSchema?.type == kArray &&
+        effectiveSchema?.items?.type.isNotEmpty == true) {
       return _mapParameterName(
-        parameter.schema!.items!.type,
-        parameter.schema!.items!.format,
+        effectiveSchema!.items!.type,
+        effectiveSchema.items!.format,
         '',
       ).asList();
-    } else if (parameter.schema?.anyOf.firstOrNull?.type.isNotEmpty == true) {
-      return _mapParameterName(parameter.schema!.anyOf.first.type, format, '');
+    } else if (effectiveSchema?.anyOf.firstOrNull?.type.isNotEmpty == true) {
+      return _mapParameterName(effectiveSchema!.anyOf.first.type, format, '');
     }
 
     if (parameter.type.isNotEmpty) {
       return _mapParameterName(parameter.type, format, modelPostfix);
     }
 
-    if (parameter.schema?.type.isNotEmpty == true) {
-      return _mapParameterName(parameter.schema!.type, format, modelPostfix);
+    if (effectiveSchema?.type.isNotEmpty == true) {
+      return _mapParameterName(effectiveSchema!.type, format, modelPostfix);
     }
 
     return kObject.pascalCase;

@@ -11,6 +11,8 @@ class MigrationSymbolMap {
     this.enumValueRenames = const {},
     this.modelFieldRenames = const {},
     this.modelPropertyTypes = const {},
+    this.wrapperNullableFields = const {},
+    this.clientMethodReturnWrappers = const {},
     this.widenedNullableFields = const {},
     this.targetGeneratedFilePaths = const {},
     this.importUriReplacements = const {},
@@ -24,6 +26,8 @@ class MigrationSymbolMap {
   final Map<String, Map<String, String>> enumValueRenames;
   final Map<String, Map<String, String>> modelFieldRenames;
   final Map<String, Map<String, String>> modelPropertyTypes;
+  final Map<String, String> wrapperNullableFields;
+  final Map<String, String> clientMethodReturnWrappers;
   final Map<String, Set<String>> widenedNullableFields;
   final Set<String> targetGeneratedFilePaths;
   final Map<String, String> importUriReplacements;
@@ -35,6 +39,7 @@ class MigrationSymbolMap {
       genericWrapperTypes.isEmpty &&
       enumValueRenames.isEmpty &&
       modelFieldRenames.isEmpty &&
+      wrapperNullableFields.isEmpty &&
       widenedNullableFields.isEmpty &&
       importUriReplacements.isEmpty;
 }

@@ -419,5 +419,128 @@ void main() {
         expect(output, isNot(contains('InternalTestGetState')));
       },
     );
+
+    test(
+      'discovers inline string and integer enums in path parameters including wrapped schemas',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.1.0',
+          'paths': {
+            '/items/{category}/{tier}': {
+              'get': {
+                'parameters': [
+                  {
+                    'name': 'category',
+                    'in': 'path',
+                    'required': true,
+                    'schema': {
+                      'allOf': [
+                        {
+                          'type': 'string',
+                          'enum': ['books', 'games'],
+                        },
+                      ],
+                    },
+                  },
+                  {
+                    'name': 'tier',
+                    'in': 'path',
+                    'required': true,
+                    'schema': {
+                      'anyOf': [
+                        {
+                          'type': 'integer',
+                          'enum': [1, 2],
+                        },
+                        {'type': 'null'},
+                      ],
+                    },
+                  },
+                ],
+                'responses': {
+                  '200': {'description': 'OK'},
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerEnumsGeneratorV3(
+          GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+          ),
+        );
+        final allEnums = generator.generateAllEnums(
+          fileName: 'api',
+          root: root,
+        );
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: allEnums,
+        );
+
+        expect(allEnums.length, 2);
+        expect(output, contains('enum ItemsCategoryTierGetCategory'));
+        expect(output, contains('enum ItemsCategoryTierGetTier'));
+        expect(output, contains("books('books')"));
+        expect(output, contains('value_1(1)'));
+      },
+    );
+
+    test(
+      'does not emit duplicate per-endpoint enum for \$ref to components.parameters in path',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'parameters': {
+              'RegionParam': {
+                'name': 'region',
+                'in': 'path',
+                'required': true,
+                'schema': {
+                  'type': 'string',
+                  'enum': ['us', 'eu'],
+                },
+              },
+            },
+          },
+          'paths': {
+            '/stores/{region}': {
+              'get': {
+                'parameters': [
+                  {'\$ref': '#/components/parameters/RegionParam'},
+                ],
+                'responses': {
+                  '200': {'description': 'OK'},
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerEnumsGeneratorV3(
+          GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+          ),
+        );
+        final allEnums = generator.generateAllEnums(
+          fileName: 'api',
+          root: root,
+        );
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: allEnums,
+        );
+
+        expect(allEnums.map((e) => e.name), ['RegionParam']);
+        expect(output, contains('enum RegionParam'));
+        expect(output, isNot(contains('StoresRegionGetRegion')));
+      },
+    );
   });
 }

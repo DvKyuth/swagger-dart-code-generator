@@ -367,8 +367,9 @@ class GenericWrapperConfig {
   const GenericWrapperConfig({
     required this.name,
     required this.pattern,
-    required this.genericField,
+    this.genericField = 'data',
     this.isList = false,
+    this.nullable = true,
   });
 
   factory GenericWrapperConfig.fromJson(Map<dynamic, dynamic> json) {
@@ -378,6 +379,7 @@ class GenericWrapperConfig {
       genericField: (json['generic_field'] ?? json['genericField'] ?? 'data')
           .toString(),
       isList: (json['is_list'] ?? json['isList'] ?? false) == true,
+      nullable: (json['nullable'] ?? true) == true,
     );
   }
 
@@ -385,12 +387,14 @@ class GenericWrapperConfig {
   final String pattern;
   final String genericField;
   final bool isList;
+  final bool nullable;
 
   Map<String, dynamic> toJson() => {
     'name': name,
     'pattern': pattern,
     'generic_field': genericField,
     'is_list': isList,
+    'nullable': nullable,
   };
 }
 

@@ -265,7 +265,55 @@ class CodebaseMigrator {
         }
       }
 
+      // Build cross-file callable return-wrapper index for `.data?.` migration.
+    final callableReturnWrappers = <String, String>{};
+    if (symbolMap.wrapperNullableFields.isNotEmpty) {
+      final ambiguousReturnKeys = <String>{};
+
+      void recordReturnWrapper(String key, TypeAnnotation? returnType) {
+        if (ambiguousReturnKeys.contains(key)) return;
+        final retName = _extractUnwrappedReturnTypeName(returnType);
+        final wrapperName = retName != null &&
+                symbolMap.wrapperNullableFields.containsKey(retName)
+            ? retName
+            : null;
+        if (wrapperName == null) return;
+        final existing = callableReturnWrappers[key];
+        if (existing == null) {
+          callableReturnWrappers[key] = wrapperName;
+        } else if (existing != wrapperName) {
+          callableReturnWrappers.remove(key);
+          ambiguousReturnKeys.add(key);
+        }
+      }
+
       for (final relPosix in discoveredFiles) {
+        final ctx = fileContexts[relPosix]!;
+        if (ctx.confirmedPrefixes.isEmpty) {
+          continue;
+        }
+        final unit = parsedFiles[relPosix]!.unit;
+        for (final decl in unit.declarations) {
+          if (decl is ClassDeclaration) {
+            final className = decl.namePart.typeName.lexeme;
+            for (final member in decl.body.members) {
+              if (member is MethodDeclaration) {
+                final methodName = member.name.lexeme;
+                recordReturnWrapper('$className.$methodName', member.returnType);
+                recordReturnWrapper(methodName, member.returnType);
+              }
+            }
+          } else if (decl is FunctionDeclaration) {
+            recordReturnWrapper(
+              decl.name.lexeme,
+              decl.returnType,
+            );
+          }
+        }
+      }
+    }
+
+    for (final relPosix in discoveredFiles) {
         final ctx = fileContexts[relPosix]!;
         if (ctx.confirmedPrefixes.isEmpty) {
           continue;
@@ -295,6 +343,54 @@ class CodebaseMigrator {
       }
     }
 
+    // Build cross-file callable return-wrapper index for `.data?.` migration.
+    final callableReturnWrappers = <String, String>{};
+    if (symbolMap.wrapperNullableFields.isNotEmpty) {
+      final ambiguousReturnKeys = <String>{};
+
+      void recordReturnWrapper(String key, TypeAnnotation? returnType) {
+        if (ambiguousReturnKeys.contains(key)) return;
+        final retName = _extractUnwrappedReturnTypeName(returnType);
+        final wrapperName = retName != null &&
+                symbolMap.wrapperNullableFields.containsKey(retName)
+            ? retName
+            : null;
+        if (wrapperName == null) return;
+        final existing = callableReturnWrappers[key];
+        if (existing == null) {
+          callableReturnWrappers[key] = wrapperName;
+        } else if (existing != wrapperName) {
+          callableReturnWrappers.remove(key);
+          ambiguousReturnKeys.add(key);
+        }
+      }
+
+      for (final relPosix in discoveredFiles) {
+        final ctx = fileContexts[relPosix]!;
+        if (ctx.confirmedPrefixes.isEmpty) {
+          continue;
+        }
+        final unit = parsedFiles[relPosix]!.unit;
+        for (final decl in unit.declarations) {
+          if (decl is ClassDeclaration) {
+            final className = decl.namePart.typeName.lexeme;
+            for (final member in decl.body.members) {
+              if (member is MethodDeclaration) {
+                final methodName = member.name.lexeme;
+                recordReturnWrapper('$className.$methodName', member.returnType);
+                recordReturnWrapper(methodName, member.returnType);
+              }
+            }
+          } else if (decl is FunctionDeclaration) {
+            recordReturnWrapper(
+              decl.name.lexeme,
+              decl.returnType,
+            );
+          }
+        }
+      }
+    }
+
     for (final relPosix in discoveredFiles) {
       final parsed = parsedFiles[relPosix]!;
       final ctx = fileContexts[relPosix]!;
@@ -303,12 +399,13 @@ class CodebaseMigrator {
       final confirmedExportNodes = ctx.confirmedExportNodes;
       final nonSwaggerShownNames = ctx.nonSwaggerShownNames;
 
-      final canMigrateCrossFileShorthands =
-          callableSignatures.isNotEmpty &&
+      final canMigrateCrossFile =
+          (callableSignatures.isNotEmpty ||
+              callableReturnWrappers.isNotEmpty) &&
           parsed.content.contains('.');
       if (confirmedPrefixes.isEmpty &&
           confirmedExportNodes.isEmpty &&
-          !canMigrateCrossFileShorthands) {
+          !canMigrateCrossFile) {
         continue;
       }
 
@@ -345,6 +442,7 @@ class CodebaseMigrator {
         nonSwaggerShownNames: nonSwaggerShownNames,
         usesUnprefixedError: usesUnprefixedError,
         callableSignatures: callableSignatures,
+        callableReturnWrappers: callableReturnWrappers,
       );
       parsed.unit.accept(visitor);
 
@@ -572,6 +670,21 @@ class _CallableEnumSignature {
   }
 }
 
+String? _extractUnwrappedReturnTypeName(TypeAnnotation? type) {
+  if (type is NamedType) {
+    final base = type.name.lexeme;
+    if ((base == 'Future' || base == 'FutureOr') &&
+        type.typeArguments != null &&
+        type.typeArguments!.arguments.length == 1) {
+      return _extractUnwrappedReturnTypeName(
+        type.typeArguments!.arguments.first,
+      );
+    }
+    return base;
+  }
+  return null;
+}
+
 String? _extractTypeAnnotationName(TypeAnnotation? type) {
   if (type is NamedType) {
     final base = type.name.lexeme;
@@ -661,6 +774,7 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     required this.nonSwaggerShownNames,
     required this.usesUnprefixedError,
     required this.callableSignatures,
+    this.callableReturnWrappers = const {},
   });
 
   final String fileRelPosix;
@@ -675,6 +789,7 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
   final Set<String> nonSwaggerShownNames;
   final bool usesUnprefixedError;
   final Map<String, _CallableEnumSignature> callableSignatures;
+  final Map<String, String> callableReturnWrappers;
 
   final List<MigrationEdit> edits = [];
   final List<MigrationWarning> warnings = [];
@@ -704,6 +819,7 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     if (symbolMap.enumValueRenames.containsKey(rawType) ||
         symbolMap.modelFieldRenames.containsKey(rawType) ||
         symbolMap.modelPropertyTypes.containsKey(rawType) ||
+        symbolMap.wrapperNullableFields.containsKey(rawType) ||
         symbolMap.widenedNullableFields.containsKey(rawType)) {
       return rawType;
     }
@@ -733,12 +849,20 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     if (expr is BinaryExpression && expr.operator.lexeme == '??') {
       return _inferExpressionType(expr.leftOperand);
     }
+    if (expr is AwaitExpression) {
+      return _inferExpressionType(expr.expression);
+    }
     if (expr is SimpleIdentifier) {
       return _lookupVarType(expr.name);
     }
     if (expr is PrefixedIdentifier) {
       final targetType = _lookupVarType(expr.prefix.name);
       if (targetType != null) {
+        if (expr.identifier.name == 'body' &&
+            targetType.startsWith('ChopperResponse<') &&
+            targetType.endsWith('>')) {
+          return targetType.substring('ChopperResponse<'.length, targetType.length - 1);
+        }
         return symbolMap.modelPropertyTypes[targetType]?[expr.identifier.name];
       }
       return null;
@@ -746,6 +870,11 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     if (expr is PropertyAccess) {
       final targetType = _inferExpressionType(expr.target);
       if (targetType != null) {
+        if (expr.propertyName.name == 'body' &&
+            targetType.startsWith('ChopperResponse<') &&
+            targetType.endsWith('>')) {
+          return targetType.substring('ChopperResponse<'.length, targetType.length - 1);
+        }
         return symbolMap.modelPropertyTypes[targetType]?[expr.propertyName.name];
       }
       return null;
@@ -757,16 +886,29 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     if (expr is MethodInvocation) {
       final target = expr.target;
       final method = expr.methodName.name;
+      final clientWrapper = symbolMap.clientMethodReturnWrappers[method];
+      if (clientWrapper != null) {
+        return 'ChopperResponse<$clientWrapper>';
+      }
       if (target == null) {
+        final helperWrapper = callableReturnWrappers[method];
+        if (helperWrapper != null) return helperWrapper;
         return _resolveSwaggerTypeName(method);
       }
-      if (target is SimpleIdentifier &&
-          confirmedPrefixes.containsKey(target.name)) {
-        return _resolveSwaggerTypeName(method);
+      if (target is SimpleIdentifier) {
+        if (confirmedPrefixes.containsKey(target.name)) {
+          return _resolveSwaggerTypeName(method);
+        }
+        final helperWrapper =
+            callableReturnWrappers['${target.name}.$method'] ??
+            callableReturnWrappers[method];
+        if (helperWrapper != null) return helperWrapper;
       }
       if (method == 'copyWith' || method == 'copyWithWrapped') {
         return _inferExpressionType(target);
       }
+      final fallbackWrapper = callableReturnWrappers[method];
+      if (fallbackWrapper != null) return fallbackWrapper;
     }
     return null;
   }
@@ -818,7 +960,9 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
   }
 
   bool _isWidenedNullableAccess(Expression? expr) {
-    if (symbolMap.widenedNullableFields.isEmpty || expr == null) {
+    if ((symbolMap.widenedNullableFields.isEmpty &&
+            symbolMap.wrapperNullableFields.isEmpty) ||
+        expr == null) {
       return false;
     }
     var cur = expr;
@@ -828,6 +972,9 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     if (cur is PrefixedIdentifier) {
       final objType = _lookupVarType(cur.prefix.name);
       if (objType == null) return false;
+      if (symbolMap.wrapperNullableFields[objType] == cur.identifier.name) {
+        return true;
+      }
       return symbolMap.widenedNullableFields[objType]?.contains(
             cur.identifier.name,
           ) ??
@@ -836,6 +983,9 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     if (cur is PropertyAccess) {
       final objType = _inferExpressionType(cur.target);
       if (objType == null) return false;
+      if (symbolMap.wrapperNullableFields[objType] == cur.propertyName.name) {
+        return true;
+      }
       return symbolMap.widenedNullableFields[objType]?.contains(
             cur.propertyName.name,
           ) ??
@@ -846,6 +996,11 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
 
   bool _isNullGuarded(Expression target) {
     final targetSource = target.toSource();
+    // Dart does not type-promote null-aware chains (`result.body?.data != null`)
+    // or getter chains on `body`.
+    if (targetSource.contains('?.') || target is PropertyAccess) {
+      return false;
+    }
     bool conditionGuardsTarget(Expression cond) {
       if (cond is BinaryExpression) {
         if (cond.operator.lexeme == '!=' &&

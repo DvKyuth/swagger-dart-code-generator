@@ -675,5 +675,91 @@ int readLengths(TranslationDto dto, LocalBox box) {
         expect(secondReport.filesModified, equals(0));
       },
     );
+
+    test(
+      'migrates .data. to .data?. on Chopper client responses and helper methods returning nullable generic wrappers',
+      () {
+        writeTempFile('lib/models/order_repo.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+class OrderRepo {
+  static Future<ResponseOf<IPaginateOf<OrderDto>>?> fetchOrders() async {
+    final result = await getClient().getOrders();
+    final items = result.body?.data.items ?? [];
+    if (result.body?.data != null) {
+      final count = result.body?.data.pageIndex;
+      if (count != null) return result.body;
+    }
+    final dist = result.body?.data.routeDetails?.totalDistanceKm;
+    if (dist != null && items.isEmpty) return null;
+    return result.body;
+  }
+}
+''');
+
+        writeTempFile('lib/view_models/order_vm.dart', '''
+import 'package:sample_app/models/order_repo.dart';
+
+class OtherResponse {
+  final String data = 'ok';
+}
+
+Future<int?> loadPage(OtherResponse other) async {
+  final response = await OrderRepo.fetchOrders();
+  final len = other.data.length;
+  final page = response?.data.pageIndex;
+  return (page ?? 0) + len;
+}
+''');
+
+        final symbolMap = MigrationSymbolMap(
+          wrapperNullableFields: const {
+            'ResponseOf': 'data',
+            'IPaginateOf': 'items',
+          },
+          clientMethodReturnWrappers: const {
+            'getOrders': 'ResponseOf',
+          },
+          targetGeneratedFilePaths: const {
+            'lib/generated/merged.swagger.dart',
+          },
+        );
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          autoMigrate: true,
+          autoMigrateDryRun: false,
+        );
+
+        final report = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+
+        expect(report.filesModified, equals(2));
+
+        final repo = readTempFile('lib/models/order_repo.dart');
+        expect(repo, contains('final items = result.body?.data?.items ?? [];'));
+        expect(repo, contains('final count = result.body?.data?.pageIndex;'));
+        expect(
+          repo,
+          contains('final dist = result.body?.data?.routeDetails?.totalDistanceKm;'),
+        );
+
+        final vm = readTempFile('lib/view_models/order_vm.dart');
+        expect(vm, contains('final page = response?.data?.pageIndex;'));
+        expect(vm, contains('final len = other.data.length;'));
+
+        // Idempotent on second run
+        final secondReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+        expect(secondReport.filesModified, equals(0));
+      },
+    );
   });
 }

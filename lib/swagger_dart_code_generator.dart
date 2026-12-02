@@ -474,6 +474,7 @@ class SwaggerDartCodeGenerator implements Builder {
       allEnums: allEnums,
       normalization: normalization,
       wrappers: wrappers,
+      requestsCode: requests,
       fileNameWithoutExtension: fileNameWithoutExtension,
       out: out,
     );
@@ -649,6 +650,7 @@ $dateToJson
       return;
     }
 
+    final allRequestsBuffer = StringBuffer();
     for (final entry in options.services.entries) {
       final serviceFileName = entry.key;
       final serviceConfig = entry.value;
@@ -668,6 +670,7 @@ $dateToJson
         allEnums,
         genericWrappers: wrappers,
       );
+      allRequestsBuffer.writeln(requests);
       final imports = codeGenerator.generateImportsContent(
         serviceFileName,
         hasSerializableModels,
@@ -701,6 +704,7 @@ $dateToJson
       allEnums: allEnums,
       normalization: normalization,
       wrappers: wrappers,
+      requestsCode: allRequestsBuffer.toString(),
       fileNameWithoutExtension: fileNameWithoutExtension,
       out: out,
     );
@@ -711,6 +715,7 @@ $dateToJson
     required List<EnumModel> allEnums,
     required SchemaNormalizationResult normalization,
     required GenericWrapperAnalysis wrappers,
+    required String requestsCode,
     required String fileNameWithoutExtension,
     required String out,
   }) {
@@ -859,6 +864,28 @@ $dateToJson
       }
     });
 
+    final wrapperNullableFields = <String, String>{};
+    for (final template in wrappers.templates.values) {
+      if (template.isGenericFieldNullable) {
+        final wName = helper.getValidatedClassName(template.config.name);
+        final fName = SwaggerModelsGenerator.getValidatedParameterName(
+          template.config.genericField,
+        );
+        wrapperNullableFields[wName] = fName;
+      }
+    }
+    wrappers.validatedNameToGenericType.forEach((oldName, ref) {
+      final wField = wrapperNullableFields[ref.wrapperName];
+      if (wField != null) {
+        wrapperNullableFields[oldName] = wField;
+      }
+    });
+
+    final clientMethodReturnWrappers = _extractClientMethodReturnWrappers(
+      requestsCode,
+      wrapperNullableFields.keys.toSet(),
+    );
+
     String joinOut(String fileName) =>
         out.isEmpty ? fileName : p.posix.join(out, fileName);
 
@@ -889,6 +916,8 @@ $dateToJson
       enumValueRenames: enumValueRenames,
       modelFieldRenames: modelFieldRenames,
       modelPropertyTypes: modelPropertyTypes,
+      wrapperNullableFields: wrapperNullableFields,
+      clientMethodReturnWrappers: clientMethodReturnWrappers,
       widenedNullableFields: widenedNullableFields,
       targetGeneratedFilePaths: targetGeneratedFilePaths,
       importUriReplacements: importUriReplacements,
@@ -913,6 +942,53 @@ $dateToJson
       reportFile.parent.createSync(recursive: true);
       reportFile.writeAsStringSync(report.toMarkdown());
     }
+  }
+
+  static final RegExp _chopperReturnPrefixRegex = RegExp(
+    r'Future<\s*chopper\.Response<\s*([A-Za-z_][A-Za-z0-9_]*)',
+  );
+  static final RegExp _methodNameAfterReturnRegex = RegExp(
+    r'^\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(',
+  );
+
+  Map<String, String> _extractClientMethodReturnWrappers(
+    String requestsCode,
+    Set<String> nullableWrappers,
+  ) {
+    if (requestsCode.isEmpty || nullableWrappers.isEmpty) {
+      return const {};
+    }
+    final result = <String, String>{};
+    for (final match in _chopperReturnPrefixRegex.allMatches(requestsCode)) {
+      final wrapperName = match.group(1)!;
+      if (!nullableWrappers.contains(wrapperName)) {
+        continue;
+      }
+      var depth = 2; // Future< chopper.Response<
+      var i = match.start + 'Future<'.length;
+      while (i < requestsCode.length &&
+          requestsCode.codeUnitAt(i) != 60 /* < */ ) {
+        i++;
+      }
+      i++; // move past '<' of chopper.Response<
+      while (i < requestsCode.length && depth > 0) {
+        final code = requestsCode.codeUnitAt(i);
+        if (code == 60 /* < */ ) {
+          depth++;
+        } else if (code == 62 /* > */ ) {
+          depth--;
+        }
+        i++;
+      }
+      if (depth == 0 && i < requestsCode.length) {
+        final after = requestsCode.substring(i);
+        final nameMatch = _methodNameAfterReturnRegex.firstMatch(after);
+        if (nameMatch != null) {
+          result[nameMatch.group(1)!] = wrapperName;
+        }
+      }
+    }
+    return result;
   }
 
   String _generateSeparateModelsFileContent(
