@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:path/path.dart' as p;
 import 'package:swagger_dart_code_generator/src/code_generators/codebase_migrator.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/migration_model.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/schema_deduplicator.dart';
 import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
@@ -329,6 +330,106 @@ ExpressTranslationDto? dto;
         expect(norm.schemaAliases['ExpressTranslationDto'], 'TranslationDto');
         expect(norm.schemaAliases['DriverTranslationDto'], 'TranslationDto');
         expect(norm.widenedNullableFields['TranslationDto'], contains('id'));
+      },
+    );
+
+    test(
+      'automatically migrates unprefixed and prefixed collapsed generic wrapper .fromJson(json) calls',
+      () {
+        writeTempFile('lib/cache_ext.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+import 'package:sample_app/generated/merged.swagger.dart' as api;
+
+ResponseOfIPaginateOfWishlistDto? parseUnprefixed(Map<String, dynamic> jsonMap) {
+  return ResponseOfIPaginateOfWishlistDto.fromJson(jsonMap);
+}
+
+api.ResponseOfListOfOrderDto? parsePrefixed(Map<String, dynamic> jsonMap) {
+  return api.ResponseOfListOfOrderDto.fromJson(jsonMap);
+}
+''');
+
+        const wishlistRef = GenericTypeRef(
+          wrapperName: 'ResponseOf',
+          isList: false,
+          arg: NestedWrapperGenericArg(
+            GenericTypeRef(
+              wrapperName: 'IPaginateOf',
+              isList: true,
+              arg: ModelGenericArg('WishlistDto'),
+            ),
+          ),
+        );
+        const orderListRef = GenericTypeRef(
+          wrapperName: 'ResponseOf',
+          isList: false,
+          arg: ListGenericArg(ModelGenericArg('OrderDto')),
+        );
+
+        final symbolMap = MigrationSymbolMap(
+          genericWrapperTypes: const {
+            'ResponseOfIPaginateOfWishlistDto':
+                'ResponseOf<IPaginateOf<WishlistDto>>',
+            'ResponseOfListOfOrderDto': 'ResponseOf<List<OrderDto>>',
+          },
+          genericWrapperRefs: const {
+            'ResponseOfIPaginateOfWishlistDto': wishlistRef,
+            'ResponseOfListOfOrderDto': orderListRef,
+          },
+          targetGeneratedFilePaths: const {
+            'lib/generated/merged.swagger.dart',
+          },
+        );
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          autoMigrate: true,
+          autoMigrateDryRun: false,
+        );
+
+        final report = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+
+        expect(report.warnings, isEmpty);
+        expect(report.filesModified, equals(1));
+
+        final updated = readTempFile('lib/cache_ext.dart');
+        expect(
+          updated,
+          contains(
+            'ResponseOf<IPaginateOf<WishlistDto>>? parseUnprefixed(Map<String, dynamic> jsonMap)',
+          ),
+        );
+        expect(
+          updated,
+          contains(
+            'ResponseOf<IPaginateOf<WishlistDto>>.fromJson(jsonMap, (v) => IPaginateOf<WishlistDto>.fromJson(v as Map<String, dynamic>, (v) => WishlistDto.fromJson(v as Map<String, dynamic>)))',
+          ),
+        );
+        expect(
+          updated,
+          contains(
+            'api.ResponseOf<List<api.OrderDto>>? parsePrefixed',
+          ),
+        );
+        expect(
+          updated,
+          contains(
+            'api.ResponseOf<List<api.OrderDto>>.fromJson(jsonMap, (v) => (v as List<dynamic>).map((e) => api.OrderDto.fromJson(e as Map<String, dynamic>)).toList())',
+          ),
+        );
+
+        // Idempotent on second run
+        final secondReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+        expect(secondReport.filesModified, equals(0));
       },
     );
   });

@@ -771,6 +771,19 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
           'Collapsed generic wrapper `$oldName.fromJson(...)` now requires '
           '`fromJsonT` on `$newName.fromJson(json, ...)`. Update manually.',
         );
+      } else if (prefix != null &&
+          symbolMap.genericWrapperRefs.containsKey(oldName)) {
+        final wrapperRef = symbolMap.genericWrapperRefs[oldName]!;
+        final qualifiedType = wrapperRef.toDartType(
+          importPrefix: prefix,
+          useEnumPrefix: false,
+        );
+        _recordEdit(
+          node.offset,
+          node.name.end - node.offset,
+          qualifiedType,
+          '$prefix.$oldName',
+        );
       } else {
         _recordEdit(node.name.offset, node.name.length, newName, oldName);
       }
@@ -798,11 +811,31 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
             parent.target == node &&
             parent.methodName.name == 'fromJson' &&
             symbolMap.genericWrapperTypes.containsKey(idName)) {
-          _addWarning(
-            node.identifier.offset,
-            'Collapsed generic wrapper `$prefixName.$idName.fromJson(...)` now '
-            'requires `fromJsonT` on `$prefixName.$replacement.fromJson(json, ...)`. Update manually.',
-          );
+          final wrapperRef = symbolMap.genericWrapperRefs[idName];
+          final args = parent.argumentList.arguments;
+          if (wrapperRef != null && args.length == 1) {
+            final targetType = wrapperRef.toDartType(
+              importPrefix: prefixName,
+              useEnumPrefix: false,
+            );
+            _recordEdit(
+              node.offset,
+              node.length,
+              targetType,
+              '$prefixName.$idName',
+            );
+            final fromJsonArg = wrapperRef.arg.userFromJsonExpr(
+              null,
+              prefixName,
+            );
+            _recordEdit(args.first.end, 0, ', $fromJsonArg', '');
+          } else {
+            _addWarning(
+              node.identifier.offset,
+              'Collapsed generic wrapper `$prefixName.$idName.fromJson(...)` now '
+              'requires `fromJsonT` on `$prefixName.$replacement.fromJson(json, ...)`. Update manually.',
+            );
+          }
         } else {
           _recordEdit(
             node.identifier.offset,
@@ -890,11 +923,20 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
             )) {
           if (methodName == 'fromJson' &&
               symbolMap.genericWrapperTypes.containsKey(targetName)) {
-            _addWarning(
-              target.offset,
-              'Collapsed generic wrapper `$targetName.fromJson(...)` now '
-              'requires `fromJsonT` on `$replacement.fromJson(json, ...)`. Update manually.',
-            );
+            final wrapperRef = symbolMap.genericWrapperRefs[targetName];
+            final args = node.argumentList.arguments;
+            if (wrapperRef != null && args.length == 1) {
+              final targetType = wrapperRef.toDartType(useEnumPrefix: false);
+              _recordEdit(target.offset, target.length, targetType, targetName);
+              final fromJsonArg = wrapperRef.arg.userFromJsonExpr();
+              _recordEdit(args.first.end, 0, ', $fromJsonArg', '');
+            } else {
+              _addWarning(
+                target.offset,
+                'Collapsed generic wrapper `$targetName.fromJson(...)` now '
+                'requires `fromJsonT` on `$replacement.fromJson(json, ...)`. Update manually.',
+              );
+            }
           } else {
             _recordEdit(target.offset, target.length, replacement, targetName);
           }

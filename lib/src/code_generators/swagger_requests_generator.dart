@@ -107,6 +107,9 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
           options: options,
           getValidatedClassName: getValidatedClassName,
           enumNames: allEnums.map((e) => e.name).toSet(),
+          reachableSchemaKeys: shouldPruneUnusedSchemas
+              ? getReachableSchemas(root).schemaKeys
+              : null,
         );
   }
 

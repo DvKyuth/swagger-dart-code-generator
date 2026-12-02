@@ -9,12 +9,16 @@ import 'package:swagger_dart_code_generator/src/swagger_models/swagger_root.dart
 sealed class GenericArgSpec {
   const GenericArgSpec();
 
-  String toDartType();
+  String toDartType({String? importPrefix, bool useEnumPrefix = true});
 
   /// Returns a Dart expression that decodes a JSON value into this type.
   /// If [paramName] is provided, returns the inline body expression; otherwise
   /// returns a closure `(v) => ...`.
   String fromJsonExpr([String? paramName]);
+
+  /// Returns a Dart expression suitable for user-space code (without `$jsonDecoder`)
+  /// that decodes a JSON value into this type.
+  String userFromJsonExpr([String? paramName, String? importPrefix]);
 
   void collectInnerRegistrations(List<String> outLines, Set<String> seen);
 }
@@ -25,7 +29,8 @@ class PrimitiveGenericArg extends GenericArgSpec {
   final String dartType;
 
   @override
-  String toDartType() => dartType;
+  String toDartType({String? importPrefix, bool useEnumPrefix = true}) =>
+      dartType;
 
   @override
   String fromJsonExpr([String? paramName]) {
@@ -45,6 +50,10 @@ class PrimitiveGenericArg extends GenericArgSpec {
   }
 
   @override
+  String userFromJsonExpr([String? paramName, String? importPrefix]) =>
+      fromJsonExpr(paramName);
+
+  @override
   void collectInnerRegistrations(List<String> outLines, Set<String> seen) {}
 }
 
@@ -54,12 +63,21 @@ class ModelGenericArg extends GenericArgSpec {
   final String className;
 
   @override
-  String toDartType() => className;
+  String toDartType({String? importPrefix, bool useEnumPrefix = true}) =>
+      importPrefix != null ? '$importPrefix.$className' : className;
 
   @override
   String fromJsonExpr([String? paramName]) {
     final v = paramName ?? 'v';
     final body = '\$jsonDecoder.decode<$className>($v) as $className';
+    return paramName != null ? body : '(v) => $body';
+  }
+
+  @override
+  String userFromJsonExpr([String? paramName, String? importPrefix]) {
+    final v = paramName ?? 'v';
+    final qualified = toDartType(importPrefix: importPrefix);
+    final body = '$qualified.fromJson($v as Map<String, dynamic>)';
     return paramName != null ? body : '(v) => $body';
   }
 
@@ -79,13 +97,27 @@ class EnumGenericArg extends GenericArgSpec {
   final String enumName;
 
   @override
-  String toDartType() => 'enums.$enumName';
+  String toDartType({String? importPrefix, bool useEnumPrefix = true}) {
+    if (importPrefix != null) {
+      return '$importPrefix.$enumName';
+    }
+    return useEnumPrefix ? 'enums.$enumName' : enumName;
+  }
 
   @override
   String fromJsonExpr([String? paramName]) {
     final v = paramName ?? 'v';
     final fnName = '${enumName.camelCase}FromJson';
     final body = '$fnName($v)';
+    return paramName != null ? body : '(v) => $body';
+  }
+
+  @override
+  String userFromJsonExpr([String? paramName, String? importPrefix]) {
+    final v = paramName ?? 'v';
+    final fnName = '${enumName.camelCase}FromJson';
+    final qualifiedFn = importPrefix != null ? '$importPrefix.$fnName' : fnName;
+    final body = '$qualifiedFn($v)';
     return paramName != null ? body : '(v) => $body';
   }
 
@@ -99,12 +131,21 @@ class ListGenericArg extends GenericArgSpec {
   final GenericArgSpec item;
 
   @override
-  String toDartType() => 'List<${item.toDartType()}>';
+  String toDartType({String? importPrefix, bool useEnumPrefix = true}) =>
+      'List<${item.toDartType(importPrefix: importPrefix, useEnumPrefix: useEnumPrefix)}>';
 
   @override
   String fromJsonExpr([String? paramName]) {
     final v = paramName ?? 'v';
     final itemExpr = item.fromJsonExpr('e');
+    final body = '($v as List<dynamic>).map((e) => $itemExpr).toList()';
+    return paramName != null ? body : '(v) => $body';
+  }
+
+  @override
+  String userFromJsonExpr([String? paramName, String? importPrefix]) {
+    final v = paramName ?? 'v';
+    final itemExpr = item.userFromJsonExpr('e', importPrefix);
     final body = '($v as List<dynamic>).map((e) => $itemExpr).toList()';
     return paramName != null ? body : '(v) => $body';
   }
@@ -121,13 +162,29 @@ class NestedWrapperGenericArg extends GenericArgSpec {
   final GenericTypeRef wrapper;
 
   @override
-  String toDartType() => wrapper.toDartType();
+  String toDartType({String? importPrefix, bool useEnumPrefix = true}) =>
+      wrapper.toDartType(
+        importPrefix: importPrefix,
+        useEnumPrefix: useEnumPrefix,
+      );
 
   @override
   String fromJsonExpr([String? paramName]) {
     final v = paramName ?? 'v';
     final dartType = wrapper.toDartType();
     final body = '\$jsonDecoder.decode<$dartType>($v) as $dartType';
+    return paramName != null ? body : '(v) => $body';
+  }
+
+  @override
+  String userFromJsonExpr([String? paramName, String? importPrefix]) {
+    final v = paramName ?? 'v';
+    final dartType = wrapper.toDartType(
+      importPrefix: importPrefix,
+      useEnumPrefix: false,
+    );
+    final innerFromJson = wrapper.arg.userFromJsonExpr(null, importPrefix);
+    final body = '$dartType.fromJson($v as Map<String, dynamic>, $innerFromJson)';
     return paramName != null ? body : '(v) => $body';
   }
 
@@ -150,7 +207,12 @@ class GenericTypeRef {
   final bool isList;
   final GenericArgSpec arg;
 
-  String toDartType() => '$wrapperName<${arg.toDartType()}>';
+  String toDartType({String? importPrefix, bool useEnumPrefix = true}) {
+    final qualifiedWrapper = importPrefix != null
+        ? '$importPrefix.$wrapperName'
+        : wrapperName;
+    return '$qualifiedWrapper<${arg.toDartType(importPrefix: importPrefix, useEnumPrefix: useEnumPrefix)}>';
+  }
 
   void collectRegistrations(List<String> outLines, Set<String> seen) {
     arg.collectInnerRegistrations(outLines, seen);
@@ -209,6 +271,7 @@ GenericWrapperAnalysis analyzeGenericWrappers({
   required GeneratorOptions options,
   required String Function(String) getValidatedClassName,
   required Set<String> enumNames,
+  Set<String>? reachableSchemaKeys,
 }) {
   if (options.genericWrappers.isEmpty) {
     return GenericWrapperAnalysis.empty;
@@ -218,6 +281,9 @@ GenericWrapperAnalysis analyzeGenericWrappers({
     ...root.definitions,
     ...?root.components?.schemas,
   };
+  if (reachableSchemaKeys != null) {
+    allSchemas.removeWhere((key, _) => !reachableSchemaKeys.contains(key));
+  }
   if (allSchemas.isEmpty) {
     return GenericWrapperAnalysis.empty;
   }

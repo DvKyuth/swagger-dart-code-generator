@@ -1,3 +1,5 @@
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
+
 /// Symbol mapping and path metadata passed to [CodebaseMigrator].
 class MigrationSymbolMap {
   const MigrationSymbolMap({
@@ -5,6 +7,7 @@ class MigrationSymbolMap {
     this.enumRenames = const {},
     this.enumHelperRenames = const {},
     this.genericWrapperTypes = const {},
+    this.genericWrapperRefs = const {},
     this.widenedNullableFields = const {},
     this.targetGeneratedFilePaths = const {},
     this.importUriReplacements = const {},
@@ -14,6 +17,7 @@ class MigrationSymbolMap {
   final Map<String, String> enumRenames;
   final Map<String, String> enumHelperRenames;
   final Map<String, String> genericWrapperTypes;
+  final Map<String, GenericTypeRef> genericWrapperRefs;
   final Map<String, Set<String>> widenedNullableFields;
   final Set<String> targetGeneratedFilePaths;
   final Map<String, String> importUriReplacements;

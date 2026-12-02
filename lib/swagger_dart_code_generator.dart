@@ -736,9 +736,12 @@ $dateToJson
 
     final genericWrapperTypes = options.autoMigrateGenericWrappers
         ? wrappers.validatedNameToGenericType.map(
-            (key, value) => MapEntry(key, value.toDartType()),
+            (key, value) => MapEntry(key, value.toDartType(useEnumPrefix: false)),
           )
         : const <String, String>{};
+    final genericWrapperRefs = options.autoMigrateGenericWrappers
+        ? wrappers.validatedNameToGenericType
+        : const <String, GenericTypeRef>{};
 
     final widenedNullableFields = <String, Set<String>>{};
     normalization.widenedNullableFields.forEach((key, fields) {
@@ -773,6 +776,7 @@ $dateToJson
       enumRenames: enumRenames,
       enumHelperRenames: enumHelperRenames,
       genericWrapperTypes: genericWrapperTypes,
+      genericWrapperRefs: genericWrapperRefs,
       widenedNullableFields: widenedNullableFields,
       targetGeneratedFilePaths: targetGeneratedFilePaths,
       importUriReplacements: importUriReplacements,

@@ -29,11 +29,15 @@ class SwaggerCodeGenerator {
     required List<EnumModel> allEnums,
   }) {
     final modelsGen = _getSwaggerModelsGenerator(root, options);
+    final reachable = modelsGen.shouldPruneUnusedSchemas
+        ? modelsGen.getReachableSchemas(root)
+        : null;
     return analyzeGenericWrappers(
       root: root,
       options: options,
       getValidatedClassName: modelsGen.getValidatedClassName,
       enumNames: allEnums.map((e) => e.name).toSet(),
+      reachableSchemaKeys: reachable?.schemaKeys,
     );
   }
 

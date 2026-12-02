@@ -19,8 +19,10 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
 
   SwaggerModelsGenerator(this._options);
 
+  GenericWrapperAnalysis? _cachedGenericWrappers;
+
   static final RegExp _generatedFieldRegex = RegExp(
-    r'^\s*final\s+(.+?)\s+([^\s;]+);$',
+    r'(?:^|\s)final\s+([^;\n]+?)\s+([^\s;]+);',
     multiLine: true,
   );
   static final RegExp _nonWordOrUnderscoreRegex = RegExp(r'\W+|\_');
@@ -327,7 +329,11 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
           options: options,
           getValidatedClassName: getValidatedClassName,
           enumNames: allEnumNamesSet,
+          reachableSchemaKeys: shouldPruneUnusedSchemas
+              ? getReachableSchemas(root).schemaKeys
+              : null,
         );
+    _cachedGenericWrappers = effectiveWrappers;
 
     if (!effectiveWrappers.isEmpty) {
       classes.removeWhere(
@@ -494,8 +500,8 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
 
     final toJsonBlock = hasToJson
         ? '''
-\tMap<String, dynamic> toJson(Object? Function(T value) toJsonT) =>
-\t\t\t_\$${className}ToJson(this, toJsonT);
+\tMap<String, dynamic> toJson([Object? Function(T value)? toJsonT]) =>
+\t\t\t_\$${className}ToJson(this, toJsonT ?? (v) => v);
 '''
         : '';
 
@@ -512,6 +518,8 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
         ? _generateGenericEqualsAndHash(className, allGeneratedProps)
         : '';
 
+    final copyWithBlock = _generateGenericCopyWith(className, allGeneratedProps);
+
     return '''
 @JsonSerializable(explicitToJson: true, genericArgumentFactories: true $createToJson)
 class $className<T> {
@@ -525,8 +533,43 @@ class $className<T> {
 $toJsonBlock
 $allGeneratedProps
 $toStringBlock
+$copyWithBlock
 $equalsBlock
 }
+''';
+  }
+
+  String _generateGenericCopyWith(
+    String className,
+    String generatedProps,
+  ) {
+    final matches = _generatedFieldRegex.allMatches(generatedProps).toList();
+    if (matches.isEmpty) {
+      return '';
+    }
+    final fields = matches
+        .map((m) => (type: m.group(1)!, name: m.group(2)!))
+        .toList();
+
+    final params = fields
+        .map((f) {
+          final nullableType = f.type.endsWith('?') ? f.type : '${f.type}?';
+          return '\t\t$nullableType ${f.name},';
+        })
+        .join('\n');
+
+    final args = fields
+        .map((f) => '\t\t\t${f.name}: ${f.name} ?? this.${f.name},')
+        .join('\n');
+
+    return '''
+\t$className<T> copyWith({
+$params
+\t}) {
+\t\treturn $className<T>(
+$args
+\t\t);
+\t}
 ''';
   }
 
@@ -981,7 +1024,11 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     final parameterName = propertySchema.ref.split('/').last;
 
     String typeName;
-    if (basicTypesMap.containsKey(parameterName)) {
+    final wrapperRef = resolveWrapperOrNull(parameterName, _cachedGenericWrappers) ??
+        resolveWrapperOrNull(getValidatedClassName(parameterName), _cachedGenericWrappers);
+    if (wrapperRef != null) {
+      typeName = wrapperRef.toDartType();
+    } else if (basicTypesMap.containsKey(parameterName)) {
       typeName = basicTypesMap[parameterName]!;
     } else {
       typeName = getValidatedClassName(
@@ -998,7 +1045,9 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     final includeIfNullString = generateIncludeIfNullString();
     final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
-    if (enumNamesSet.contains(typeName) ||
+    if (wrapperRef != null) {
+      // Wrapper type already resolved with generic arguments and modelPostfix.
+    } else if (enumNamesSet.contains(typeName) ||
         enumNamesSet.contains('enums.$typeName')) {
       typeName = typeName.startsWith('enums.') ? typeName : 'enums.$typeName';
     } else if (!basicTypesMap.containsKey(parameterName)) {
@@ -1150,9 +1199,13 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
     String typeName;
+    final refWrapper = resolveWrapperOrNull(parameterName, _cachedGenericWrappers) ??
+        resolveWrapperOrNull(validatedParamName, _cachedGenericWrappers);
     final refSchema =
         allClasses[validatedParamName] ?? allClasses[parameterName];
-    if (refSchema != null &&
+    if (refWrapper != null) {
+      typeName = refWrapper.toDartType();
+    } else if (refSchema != null &&
         kBasicSwaggerTypesSet.contains(refSchema.type) &&
         !refSchema.isEnum) {
       if (refSchema.format == kDateTimeFormat || refSchema.format == 'date') {
@@ -1178,7 +1231,9 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       typeName = getValidatedClassName(typeName);
     }
 
-    if (enumNamesSet.contains(typeName)) {
+    if (refWrapper != null) {
+      // Wrapper type already resolved with generic arguments and modelPostfix.
+    } else if (enumNamesSet.contains(typeName)) {
       typeName = 'enums.$typeName';
     } else if (!basicTypesMap.containsKey(parameterName) &&
         !allEnumListNames.contains(typeName) &&
@@ -1310,7 +1365,13 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
 
       if (typeName.isEmpty) {
         if (items.hasRef) {
-          typeName = items.ref.split('/').last;
+          final rawItemRef = items.ref.split('/').last;
+          final itemWrapper = resolveWrapperOrNull(rawItemRef, _cachedGenericWrappers) ??
+              resolveWrapperOrNull(getValidatedClassName(rawItemRef), _cachedGenericWrappers);
+          if (itemWrapper != null) {
+            return itemWrapper.toDartType();
+          }
+          typeName = rawItemRef;
 
           if (!allEnumListNames.contains(typeName) &&
               !enumNamesSet.contains(typeName) &&
@@ -1576,7 +1637,12 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
         allClasses,
       );
     } else if (prop.hasRef) {
-      typeName = prop.ref.split('/').last.pascalCase + options.modelPostfix;
+      final rawRef = prop.ref.split('/').last;
+      final wrapperRef = resolveWrapperOrNull(rawRef, _cachedGenericWrappers) ??
+          resolveWrapperOrNull(getValidatedClassName(rawRef), _cachedGenericWrappers);
+      typeName = wrapperRef != null
+          ? wrapperRef.toDartType()
+          : rawRef.pascalCase + options.modelPostfix;
     } else {
       typeName = getParameterTypeName(
         className,
