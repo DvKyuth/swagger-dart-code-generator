@@ -23,11 +23,14 @@ class SwaggerSchema {
     this.enumNames,
     this.isNullable,
     this.hasAdditionalProperties = false,
+    this.additionalPropertiesSchema,
     this.msEnum,
     this.title = '',
     this.readOnly = false,
     this.writeOnly = false,
     this.deprecated = false,
+    this.contentMediaType = '',
+    this.contentEncoding = '',
   }) : _type = type;
 
   @JsonKey(name: 'readOnly')
@@ -61,6 +64,12 @@ class SwaggerSchema {
   @JsonKey(name: 'format')
   String format;
 
+  @JsonKey(name: 'contentMediaType')
+  String contentMediaType;
+
+  @JsonKey(name: 'contentEncoding')
+  String contentEncoding;
+
   @JsonKey(name: 'default')
   Object? defaultValue;
 
@@ -84,15 +93,18 @@ class SwaggerSchema {
   MsEnum? msEnum;
 
   List<String> get enumValues {
-    final values = (msEnum?.values.isNotEmpty == true
-        ? msEnum?.values.map((e) => e.value)
-        : enumValuesObj) ??
+    final values =
+        (msEnum?.values.isNotEmpty == true
+            ? msEnum?.values.map((e) => e.value)
+            : enumValuesObj) ??
         [];
 
-    return values.map((e) => e.toString()).toList();
+    return values.where((e) => e != null).map((e) => e.toString()).toList();
   }
 
-  bool get isEnum => enumValuesObj.isNotEmpty;
+  bool get isEnum =>
+      enumValuesObj.where((e) => e != null).isNotEmpty ||
+      (msEnum?.values.isNotEmpty == true);
 
   bool get isListEnum => type == 'array' && items != null && items!.isEnum;
 
@@ -108,15 +120,48 @@ class SwaggerSchema {
   @JsonKey(name: 'nullable')
   bool? isNullable;
 
+  bool get isNullableUnion => unwrappedNullableUnion != null;
+
+  /// If this schema is an OpenAPI 3.1 nullable union (`anyOf`/`oneOf` with
+  /// a `'null'` branch and a single non-null branch), returns the non-null branch.
+  SwaggerSchema? get unwrappedNullableUnion {
+    if (type.isNotEmpty || hasRef || properties.isNotEmpty) {
+      return null;
+    }
+
+    final branches = anyOf.isNotEmpty ? anyOf : oneOf;
+    if (branches.length < 2) {
+      return null;
+    }
+
+    final hasNullBranch = branches.any(
+      (b) => b.type == 'null' && !b.hasRef && b.properties.isEmpty,
+    );
+    if (!hasNullBranch) {
+      return null;
+    }
+
+    final nonNullBranches = branches
+        .where((b) => !(b.type == 'null' && !b.hasRef && b.properties.isEmpty))
+        .toList();
+    if (nonNullBranches.length == 1) {
+      return nonNullBranches.first;
+    }
+    return null;
+  }
+
   bool get shouldBeNullable =>
       isNullable == true ||
-          readOnly ||
-          writeOnly ||
-          (_type is List && (_type as List).contains('null'));
+      readOnly ||
+      writeOnly ||
+      enumValuesObj.contains(null) ||
+      isNullableUnion ||
+      (_type is List && (_type as List).contains('null'));
 
   @JsonKey(name: 'schema')
   SwaggerSchema? schema;
 
+  @JsonKey(name: 'oneOf')
   List<SwaggerSchema> oneOf;
 
   @JsonKey(name: 'anyOf')
@@ -128,14 +173,21 @@ class SwaggerSchema {
   @JsonKey(name: 'additionalProperties', fromJson: _additionalsFromJson)
   bool hasAdditionalProperties;
 
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  SwaggerSchema? additionalPropertiesSchema;
+
   List<String>? enumNames;
 
   factory SwaggerSchema.fromJson(Map<String, dynamic> json) =>
       _$SwaggerSchemaFromJson(json)
         ..enumNames = ((json[kEnumNames] ?? json[kEnumVarnames]) as List?)
-            ?.map((e) => e as String)
+            ?.map((e) => e.toString())
             .toList()
-        ..isNullable = (json[kIsNullable] ?? json[kNullable] ?? false) as bool;
+        ..isNullable =
+            (json[kIsNullable] as bool?) ?? (json[kNullable] as bool?) ?? false
+        ..additionalPropertiesSchema = _additionalSchemaFromJson(
+          json['additionalProperties'],
+        );
 
   Map<String, dynamic> toJson() => {
     ..._$SwaggerSchemaToJson(this),
@@ -143,7 +195,14 @@ class SwaggerSchema {
   };
 }
 
-bool _additionalsFromJson(dynamic value) => value != false;
+bool _additionalsFromJson(dynamic value) => value != false && value != null;
+
+SwaggerSchema? _additionalSchemaFromJson(dynamic value) {
+  if (value is Map<String, dynamic> && value.isNotEmpty) {
+    return SwaggerSchema.fromJson(value);
+  }
+  return null;
+}
 
 List<String> _requiredFromJson(dynamic value) {
   if (value is List) {
@@ -158,9 +217,7 @@ class MsEnum {
   @JsonKey(name: 'values')
   final List<MsEnumValue> values;
 
-  const MsEnum({
-    this.values = const [],
-  });
+  const MsEnum({this.values = const []});
 
   Map<String, dynamic> toJson() => _$MsEnumToJson(this);
 

@@ -59,6 +59,8 @@ SwaggerSchema _$SwaggerSchemaFromJson(Map<String, dynamic> json) =>
       readOnly: json['readOnly'] as bool? ?? false,
       writeOnly: json['writeOnly'] as bool? ?? false,
       deprecated: json['deprecated'] as bool? ?? false,
+      contentMediaType: json['contentMediaType'] as String? ?? '',
+      contentEncoding: json['contentEncoding'] as String? ?? '',
     );
 
 Map<String, dynamic> _$SwaggerSchemaToJson(SwaggerSchema instance) =>
@@ -69,6 +71,8 @@ Map<String, dynamic> _$SwaggerSchemaToJson(SwaggerSchema instance) =>
       'deprecated': instance.deprecated,
       'title': instance.title,
       'format': instance.format,
+      'contentMediaType': instance.contentMediaType,
+      'contentEncoding': instance.contentEncoding,
       'default': instance.defaultValue,
       'originalRef': instance.originalRef,
       r'$ref': instance.ref,

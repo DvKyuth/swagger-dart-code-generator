@@ -13,7 +13,7 @@ class SwaggerModelsGeneratorV2 extends SwaggerModelsGenerator {
     required String fileName,
     required List<EnumModel> allEnums,
   }) {
-    final definitions = root.definitions;
+    final definitions = Map<String, SwaggerSchema>.from(root.definitions);
     return generateBase(
       root: root,
       fileName: fileName,
@@ -25,26 +25,14 @@ class SwaggerModelsGeneratorV2 extends SwaggerModelsGenerator {
 
   @override
   List<String> getAllListEnumNames(SwaggerRoot root) {
-    final results = getEnumsFromRequests(root).map((e) => e.name).toList();
+    final results = <String>[];
 
-    final definitions = root.definitions;
-
-    definitions.forEach((className, definition) {
+    root.definitions.forEach((className, definition) {
       if (definition.isListEnum) {
         results.add(getValidatedClassName(className.capitalize));
-        return;
       }
     });
 
-    final resultsWithPrefix = results.map((element) {
-      return 'enums.$element';
-    }).toList();
-
-    return resultsWithPrefix;
-  }
-
-  @override
-  String getExtendsString(SwaggerSchema schema) {
-    return '';
+    return results.map((element) => 'enums.$element').toList();
   }
 }

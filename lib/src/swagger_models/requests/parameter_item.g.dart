@@ -9,10 +9,12 @@ part of 'parameter_item.dart';
 ParameterItem _$ParameterItemFromJson(Map<String, dynamic> json) =>
     ParameterItem(
       type: json['type'] as String? ?? '',
-      enumValues:
-          (json['enum'] as List<dynamic>?)?.map((e) => e as String).toList() ??
-          const [],
-      defaultValue: json['default'] as String? ?? '',
+      enumValues: json['enum'] == null
+          ? const []
+          : _enumValuesFromJson(json['enum'] as List?),
+      defaultValue: json['default'] == null
+          ? ''
+          : _defaultFromJson(json['default']),
     );
 
 Map<String, dynamic> _$ParameterItemToJson(ParameterItem instance) =>

@@ -282,4 +282,280 @@ void main() {
       expect(output, contains('final int? age;'));
     });
   });
+
+  group('SwaggerModelsGenerator new features and bug fixes', () {
+    test(
+      'copyWith and copyWithWrapped handle Map<String, dynamic> and typed additionalProperties',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'OcrField': {
+                'type': 'object',
+                'properties': {
+                  'text': {'type': 'string'},
+                },
+              },
+              'Document': {
+                'type': 'object',
+                'properties': {
+                  'rawMeta': {'type': 'object', 'additionalProperties': true},
+                  'labels': {
+                    'type': 'object',
+                    'additionalProperties': {'type': 'string'},
+                  },
+                  'counts': {
+                    'type': 'object',
+                    'additionalProperties': {
+                      'type': 'integer',
+                      'nullable': true,
+                    },
+                  },
+                  'fields': {
+                    'type': 'object',
+                    'additionalProperties': {
+                      '\$ref': '#/components/schemas/OcrField',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerModelsGeneratorV3(_defaultOptions());
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+        );
+
+        expect(output, contains('final Map<String, dynamic>? rawMeta;'));
+        expect(output, contains('final Map<String, String>? labels;'));
+        expect(output, contains('final Map<String, int?>? counts;'));
+        expect(output, contains('final Map<String, OcrField>? fields;'));
+        expect(output, contains('rawMeta: rawMeta ?? this.rawMeta'));
+        expect(output, contains('labels: labels ?? this.labels'));
+        expect(
+          output,
+          contains('rawMeta: (rawMeta != null ? rawMeta.value : this.rawMeta)'),
+        );
+      },
+    );
+
+    test('supports OpenAPI 3.1 nullable anyOf and oneOf unions', () {
+      final root = SwaggerRoot.fromJson({
+        'openapi': '3.1.0',
+        'components': {
+          'schemas': {
+            'Tag': {
+              'type': 'object',
+              'properties': {
+                'label': {'type': 'string'},
+              },
+            },
+            'Item': {
+              'type': 'object',
+              'required': ['title', 'tag', 'scores'],
+              'properties': {
+                'title': {
+                  'anyOf': [
+                    {'type': 'string'},
+                    {'type': 'null'},
+                  ],
+                },
+                'tag': {
+                  'oneOf': [
+                    {'\$ref': '#/components/schemas/Tag'},
+                    {'type': 'null'},
+                  ],
+                },
+                'scores': {
+                  'anyOf': [
+                    {
+                      'type': 'array',
+                      'items': {'type': 'integer'},
+                    },
+                    {'type': 'null'},
+                  ],
+                },
+              },
+            },
+          },
+        },
+      });
+
+      final generator = SwaggerModelsGeneratorV3(_defaultOptions());
+      final output = generator.generate(
+        root: root,
+        fileName: 'api',
+        allEnums: <EnumModel>[],
+      );
+
+      expect(output, contains('final String? title;'));
+      expect(output, contains('final Tag? tag;'));
+      expect(output, contains('final List<int>? scores;'));
+    });
+
+    test(
+      'handles duplicate sanitized field names, leading-digit names, and constructor parity',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'Edge': {
+                'type': 'object',
+                'properties': {
+                  'foo_bar': {'type': 'string'},
+                  'foo-bar': {'type': 'string'},
+                  '1abc': {'type': 'integer'},
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerModelsGeneratorV3(_defaultOptions());
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+        );
+
+        expect(output, contains('this.fooBar,'));
+        expect(output, contains(r'this.$fooBar,'));
+        expect(output, contains(r'this.$1abc,'));
+        expect(output, contains('final String? fooBar;'));
+        expect(output, contains(r'final String? $fooBar;'));
+        expect(output, contains(r'final int? $1abc;'));
+      },
+    );
+
+    test(
+      'supports top-level ref typedefs, date format, custom scalars, defaultValuesMap, and generateToJsonFor',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'AliasUser': {'\$ref': '#/components/schemas/User'},
+              'User': {
+                'type': 'object',
+                'required': ['id', 'birthDate'],
+                'properties': {
+                  'id': {'type': 'string', 'format': 'uuid'},
+                  'birthDate': {'type': 'string', 'format': 'date'},
+                  'score': {'type': 'number'},
+                  'tags': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                  },
+                },
+              },
+              'OnlyFromJson': {
+                'type': 'object',
+                'properties': {
+                  'name': {'type': 'string'},
+                },
+              },
+            },
+          },
+        });
+
+        final customOptions = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          scalars: {
+            'uuid': CustomScalar(type: 'Uuid', deserialize: 'Uuid.parse'),
+          },
+          defaultValuesMap: [
+            DefaultValueMap(typeName: 'double', defaultValue: '0.0'),
+            DefaultValueMap(typeName: 'List<String>', defaultValue: '[]'),
+          ],
+          generateToJsonFor: ['User'],
+          overrideToString: true,
+        );
+
+        final generator = SwaggerModelsGeneratorV3(customOptions);
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+        );
+
+        expect(output, contains('typedef AliasUser = User;'));
+        expect(output, contains(r'@_$UuidJsonConverter()'));
+        expect(output, contains('final Uuid id;'));
+        expect(output, contains('toJson: _dateToJson'));
+        expect(output, contains('final DateTime birthDate;'));
+        expect(output, contains('defaultValue: 0.0'));
+        expect(output, contains('createToJson: false'));
+        expect(output, isNot(contains('OnlyFromJsonToJson')));
+      },
+    );
+
+    test(
+      'includePaths filters response inline models and does not mutate input root',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'paths': {
+            '/v1/keep': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {
+                          'type': 'object',
+                          'properties': {
+                            'ok': {'type': 'boolean'},
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            '/v1/drop': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {
+                          'type': 'object',
+                          'properties': {
+                            'no': {'type': 'boolean'},
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerModelsGeneratorV3(
+          _defaultOptions(includePaths: [r'^/v1/keep$']),
+        );
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+        );
+
+        expect(output, contains('V1KeepGet\$Response'));
+        expect(output, isNot(contains('V1DropGet\$Response')));
+        expect(root.definitions, isEmpty);
+      },
+    );
+  });
 }

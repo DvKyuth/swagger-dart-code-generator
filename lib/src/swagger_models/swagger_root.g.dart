@@ -25,14 +25,7 @@ SwaggerRoot _$SwaggerRootFromJson(Map<String, dynamic> json) => SwaggerRoot(
   schemes:
       (json['schemes'] as List<dynamic>?)?.map((e) => e as String).toList() ??
       [],
-  parameters:
-      (json['parameters'] as Map<String, dynamic>?)?.map(
-        (k, e) => MapEntry(
-          k,
-          SwaggerRequestParameter.fromJson(e as Map<String, dynamic>),
-        ),
-      ) ??
-      {},
+  parameters: _mapParameters(json['parameters'] as Map<String, dynamic>?),
   definitions:
       (json['definitions'] as Map<String, dynamic>?)?.map(
         (k, e) =>
@@ -42,6 +35,14 @@ SwaggerRoot _$SwaggerRootFromJson(Map<String, dynamic> json) => SwaggerRoot(
   securityDefinitions: _mapSecurityDefinitions(
     json['securityDefinitions'] as Map<String, dynamic>?,
   ),
+  servers:
+      (json['servers'] as List<dynamic>?)
+          ?.map((e) => SwaggerServer.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const [],
+  consumes:
+      (json['consumes'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const [],
 );
 
 Map<String, dynamic> _$SwaggerRootToJson(SwaggerRoot instance) =>
@@ -50,11 +51,52 @@ Map<String, dynamic> _$SwaggerRootToJson(SwaggerRoot instance) =>
       'info': instance.info,
       'host': instance.host,
       'basePath': instance.basePath,
+      'servers': instance.servers,
       'tags': instance.tags,
       'schemes': instance.schemes,
+      'consumes': instance.consumes,
       'paths': instance.paths,
       'definitions': instance.definitions,
       'parameters': instance.parameters,
       'components': instance.components,
       'securityDefinitions': instance.securityDefinitions,
     };
+
+SwaggerServer _$SwaggerServerFromJson(Map<String, dynamic> json) =>
+    SwaggerServer(
+      url: json['url'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      variables:
+          (json['variables'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(
+              k,
+              SwaggerServerVariable.fromJson(e as Map<String, dynamic>),
+            ),
+          ) ??
+          const {},
+    );
+
+Map<String, dynamic> _$SwaggerServerToJson(SwaggerServer instance) =>
+    <String, dynamic>{
+      'url': instance.url,
+      'description': instance.description,
+      'variables': instance.variables,
+    };
+
+SwaggerServerVariable _$SwaggerServerVariableFromJson(
+  Map<String, dynamic> json,
+) => SwaggerServerVariable(
+  defaultValue: json['default'] as String? ?? '',
+  enumValues:
+      (json['enum'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+      const [],
+  description: json['description'] as String? ?? '',
+);
+
+Map<String, dynamic> _$SwaggerServerVariableToJson(
+  SwaggerServerVariable instance,
+) => <String, dynamic>{
+  'default': instance.defaultValue,
+  'enum': instance.enumValues,
+  'description': instance.description,
+};

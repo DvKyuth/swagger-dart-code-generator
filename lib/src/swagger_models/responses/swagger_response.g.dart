@@ -36,7 +36,7 @@ Content _$ContentFromJson(Map<String, dynamic> json) => Content(
   items: json['items'] == null
       ? null
       : SwaggerSchema.fromJson(json['items'] as Map<String, dynamic>),
-  ref: json['ref'] as String? ?? '',
+  ref: json[r'$ref'] as String? ?? '',
   responseType: json['responseType'] as String? ?? '',
   type: json['type'] as String? ?? '',
   schema: json['schema'] == null
@@ -49,5 +49,5 @@ Map<String, dynamic> _$ContentToJson(Content instance) => <String, dynamic>{
   'type': instance.type,
   'items': instance.items,
   'schema': instance.schema,
-  'ref': instance.ref,
+  r'$ref': instance.ref,
 };

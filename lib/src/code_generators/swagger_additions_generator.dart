@@ -15,16 +15,16 @@ class SwaggerAdditionsGenerator extends SwaggerGeneratorBase {
 
   ///Generates index.dart for all generated services
   String generateIndexes(List<String> fileNames) {
-    final importsList = fileNames.map((key) {
-      final actualFileName = getFileNameBase(key);
-      final fileName = actualFileName
-          .replaceAll('-', '_')
-          .replaceAll('.json', '.swagger')
-          .replaceAll('.yaml', '.swagger');
-      final className = getClassNameFromFileName(actualFileName);
+    final importsList = fileNames
+        .map((key) {
+          final actualFileName = getFileNameBase(key);
+          final baseName = removeFileExtension(actualFileName);
+          final className = getClassNameFromFileName(actualFileName);
 
-      return 'export \'$fileName.dart\' show $className;';
-    }).toList();
+          return 'export \'$baseName.swagger.dart\' show $className;';
+        })
+        .toSet()
+        .toList();
 
     importsList.sort();
 
@@ -42,24 +42,28 @@ class SwaggerAdditionsGenerator extends SwaggerGeneratorBase {
     bool hasModels,
     bool buildOnlyModels,
     bool hasEnums,
-    bool separateModels,
-  ) {
+    bool separateModels, {
+    bool? hasModelsFile,
+    bool needsJsonEncode = false,
+    bool needsTypedData = false,
+  }) {
     final result = StringBuffer();
+    final shouldLinkSeparateModels =
+        separateModels && (hasModelsFile ?? hasModels);
 
-    final chopperPartImport =
-        buildOnlyModels ? '' : "part '$swaggerFileName.swagger.chopper.dart';";
+    final chopperPartImport = buildOnlyModels
+        ? ''
+        : "part '$swaggerFileName.swagger.chopper.dart';";
 
-    final overridenModels = options.overridenModels
-            .any((e) => e.fileName == swaggerFileName)
-        ? 'import \'${options.overridenModels.firstWhere((e) => e.fileName == swaggerFileName).importUrl}\';'
-        : '';
+    final overridenImports = options.overridenModels
+        .where((e) => e.fileName == swaggerFileName)
+        .map((e) => "import '${e.importUrl}';")
+        .toSet();
 
     final chopperImports = buildOnlyModels
         ? ''
         : '''import 'package:chopper/chopper.dart';
-
-import 'client_mapping.dart';
-import 'dart:async';
+${options.withConverter ? "import 'client_mapping.dart';\n" : ''}import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:http/http.dart' show MultipartFile;
 import 'package:chopper/chopper.dart' as chopper;''';
@@ -68,49 +72,59 @@ import 'package:chopper/chopper.dart' as chopper;''';
         ? "import '$swaggerFileName.enums.swagger.dart' as enums;"
         : '';
 
-    final enumsExport =
-        hasEnums ? "export '$swaggerFileName.enums.swagger.dart';" : '';
+    final enumsExport = hasEnums
+        ? "export '$swaggerFileName.enums.swagger.dart';"
+        : '';
 
-    result.writeln("""
-// ignore_for_file: type=lint
-
-import 'package:json_annotation/json_annotation.dart';
-import 'package:json_annotation/json_annotation.dart' as json;
-import 'package:collection/collection.dart';
-${options.overrideToString ? "import 'dart:convert';" : ''}
-""");
-
-    if (hasModels && separateModels) {
-      result.write("import '$swaggerFileName.models.swagger.dart';");
+    result.writeln('// ignore_for_file: type=lint');
+    result.writeln();
+    result.writeln("import 'package:json_annotation/json_annotation.dart';");
+    if (options.scalars.isNotEmpty) {
+      result.writeln(
+        "import 'package:json_annotation/json_annotation.dart' as json;",
+      );
+    }
+    result.writeln("import 'package:collection/collection.dart';");
+    if (options.overrideToString || needsJsonEncode) {
+      result.writeln("import 'dart:convert';");
+    }
+    if (needsTypedData) {
+      result.writeln("import 'dart:typed_data';");
     }
 
-    result.write(overridenModels);
+    if (shouldLinkSeparateModels) {
+      result.writeln("import '$swaggerFileName.models.swagger.dart';");
+    }
+
+    for (final importLine in overridenImports) {
+      result.writeln(importLine);
+    }
 
     if (chopperImports.isNotEmpty) {
-      result.write(chopperImports);
+      result.writeln(chopperImports);
     }
     if (enumsImport.isNotEmpty) {
-      result.write(enumsImport);
+      result.writeln(enumsImport);
     }
-    for (var element in options.importPaths) {
-      result.write('import \'$element\';');
+    for (final element in options.importPaths) {
+      result.writeln("import '$element';");
     }
 
     if (enumsExport.isNotEmpty) {
-      result.write(enumsExport);
+      result.writeln(enumsExport);
     }
 
-    if (hasModels && separateModels) {
-      result.write("export '$swaggerFileName.models.swagger.dart';");
+    if (shouldLinkSeparateModels) {
+      result.writeln("export '$swaggerFileName.models.swagger.dart';");
     }
 
-    result.write('\n\n');
+    result.writeln();
 
     if (chopperPartImport.isNotEmpty) {
-      result.write(chopperPartImport);
+      result.writeln(chopperPartImport);
     }
     if (hasModels && !separateModels) {
-      result.write("part '$swaggerFileName.swagger.g.dart';");
+      result.writeln("part '$swaggerFileName.swagger.g.dart';");
     }
 
     return result.toString();
@@ -121,19 +135,18 @@ ${options.overrideToString ? "import 'dart:convert';" : ''}
     return '''
 // ignore: unused_element
 String? _dateToJson(DateTime? date) {
-  if(date == null)
-  {
+  if (date == null) {
     return null;
   }
-  
-  final year = date.year.toString();
-  final month = date.month < 10 ? '0\${date.month}' : date.month.toString();
-  final day = date.day < 10 ? '0\${date.day}' : date.day.toString();
+
+  final year = date.year.toString().padLeft(4, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
 
   return '\$year-\$month-\$day';
-  }
+}
 
-  class Wrapped<T> {
+class Wrapped<T> {
   final T value;
   const Wrapped.value(this.value);
 }
@@ -154,9 +167,16 @@ class \$CustomJsonDecoder {
   final Map<Type, \$JsonFactory> factories;
 
   dynamic decode<T>(dynamic entity) {
-
     if (entity is Iterable) {
       return _decodeList<T>(entity);
+    }
+
+    if (T == DateTime && entity is String) {
+      return DateTime.parse(entity);
+    }
+
+    if (T == double && entity is num) {
+      return entity.toDouble();
     }
 
     if (entity is T) {
@@ -167,7 +187,7 @@ class \$CustomJsonDecoder {
       return entity;
     }
 
-     if(isTypeOf<T, Iterable>()) {
+    if (isTypeOf<T, Iterable>()) {
       return entity;
     }
 
@@ -201,13 +221,16 @@ class \$JsonSerializableConverter extends chopper.JsonConverter {
     }
 
     if (ResultType == String) {
-      return response.copyWith();
+      return response.copyWith<ResultType>(
+        body: response.bodyString as ResultType,
+      );
     }
 
     if (ResultType == DateTime) {
-      return response.copyWith(
-          body: DateTime.parse((response.body as String).replaceAll('"', ''))
-              as ResultType);
+      return response.copyWith<ResultType>(
+        body: DateTime.parse(response.bodyString.replaceAll('"', ''))
+            as ResultType,
+      );
     }
 
     final jsonRes = await super.convertResponse(response);

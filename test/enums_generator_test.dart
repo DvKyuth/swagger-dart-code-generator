@@ -1,3 +1,4 @@
+import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/v2/swagger_enums_generator_v2.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/v3/swagger_enums_generator_v3.dart';
 import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
@@ -78,5 +79,317 @@ void main() {
       expect(output, contains('enum Color'));
       expect(output, contains("@JsonValue('red')"));
     });
+  });
+
+  group('EnumModel edge cases and JSON helpers', () {
+    test(
+      'getValidatedEnumFieldName strips invalid chars, escapes enum reserved words, and handles short x-enumNames',
+      () {
+        final field1 = EnumModel.getValidatedEnumFieldName(
+          'a|b)c',
+          'a|b)c',
+          false,
+          const <String>[],
+        );
+        expect(field1, equals(r"aBC('a|b)c')"));
+
+        final fieldValues = EnumModel.getValidatedEnumFieldName(
+          'values',
+          'values',
+          false,
+          const <String>[],
+        );
+        expect(fieldValues, equals(r"$values('values')"));
+
+        final fieldIndex = EnumModel.getValidatedEnumFieldName(
+          'index',
+          'index',
+          false,
+          const <String>[],
+        );
+        expect(fieldIndex, equals(r"$index('index')"));
+
+        const model = EnumModel(
+          name: 'ShortNames',
+          values: ['first', 'second'],
+          isInteger: false,
+          enumNames: ['onlyOne'],
+        );
+        final rendered = model.toString();
+        expect(rendered, contains('onlyone('));
+        expect(rendered, contains('second('));
+      },
+    );
+
+    test(
+      'generateFromJsonToJson handles null/defaultValue, integer lists, whereNotNull, and case-insensitive mode',
+      () {
+        const intModel = EnumModel(
+          name: 'Code',
+          values: ['1', '2'],
+          isInteger: true,
+          enumNames: [],
+        );
+        final intJson = intModel.generateFromJsonToJson(true);
+        expect(
+          intJson,
+          contains(
+            'if (code == null) {\n    return defaultValue ?? enums.Code.swaggerGeneratedUnknown;',
+          ),
+        );
+        expect(intJson, contains('e.value != null && e.value == code'));
+        expect(intJson, contains('.map((e) => codeFromJson(e))'));
+        expect(intJson, contains('.map((e) => e.value).whereNotNull()'));
+
+        const strModel = EnumModel(
+          name: 'Mode',
+          values: ['fast', 'slow'],
+          isInteger: false,
+          enumNames: [],
+        );
+        final ciJson = strModel.generateFromJsonToJson(false);
+        expect(
+          ciJson,
+          contains('e.value != null && e.value.toString().toLowerCase()'),
+        );
+        expect(ciJson, contains('.map((e) => modeFromJson(e?.toString()))'));
+      },
+    );
+
+    test(
+      'discovers allOf enums, typeless enums, x-ms-enum, nullable enums, and respects excludePaths',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'Base': {
+                'type': 'object',
+                'properties': {
+                  'kind': {
+                    'enum': ['a', 'b', null],
+                  },
+                },
+              },
+              'Child': {
+                'allOf': [
+                  {'\$ref': '#/components/schemas/Base'},
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'tier': {
+                        'type': 'string',
+                        'x-ms-enum': {
+                          'values': [
+                            {'value': 'free'},
+                            {'value': 'pro'},
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          'paths': {
+            '/internal/test': {
+              'get': {
+                'parameters': [
+                  {
+                    'name': 'state',
+                    'in': 'query',
+                    'schema': {
+                      'type': 'string',
+                      'enum': ['hidden'],
+                    },
+                  },
+                ],
+                'responses': {
+                  '200': {'description': 'OK'},
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerEnumsGeneratorV3(
+          GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            excludePaths: [r'^/internal/'],
+          ),
+        );
+        final allEnums = generator.generateAllEnums(
+          fileName: 'api',
+          root: root,
+        );
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: allEnums,
+        );
+
+        expect(output, contains('enum BaseKind'));
+        expect(output, contains('enum ChildTier'));
+        expect(output, isNot(contains('InternalTestGetState')));
+      },
+    );
+  });
+
+  group('EnumModel edge cases and JSON helpers', () {
+    test(
+      'getValidatedEnumFieldName strips invalid chars, escapes enum reserved words, and handles short x-enumNames',
+      () {
+        final field1 = EnumModel.getValidatedEnumFieldName(
+          'a|b)c',
+          'a|b)c',
+          false,
+          const <String>[],
+        );
+        expect(field1, equals(r"aBC('a|b)c')"));
+
+        final fieldValues = EnumModel.getValidatedEnumFieldName(
+          'values',
+          'values',
+          false,
+          const <String>[],
+        );
+        expect(fieldValues, equals(r"$values('values')"));
+
+        final fieldIndex = EnumModel.getValidatedEnumFieldName(
+          'index',
+          'index',
+          false,
+          const <String>[],
+        );
+        expect(fieldIndex, equals(r"$index('index')"));
+
+        const model = EnumModel(
+          name: 'ShortNames',
+          values: ['first', 'second'],
+          isInteger: false,
+          enumNames: ['onlyOne'],
+        );
+        final rendered = model.toString();
+        expect(rendered, contains('onlyone('));
+        expect(rendered, contains('second('));
+      },
+    );
+
+    test(
+      'generateFromJsonToJson handles null/defaultValue, integer lists, whereNotNull, and case-insensitive mode',
+      () {
+        const intModel = EnumModel(
+          name: 'Code',
+          values: ['1', '2'],
+          isInteger: true,
+          enumNames: [],
+        );
+        final intJson = intModel.generateFromJsonToJson(true);
+        expect(
+          intJson,
+          contains(
+            'if (code == null) {\n    return defaultValue ?? enums.Code.swaggerGeneratedUnknown;',
+          ),
+        );
+        expect(intJson, contains('e.value != null && e.value == code'));
+        expect(intJson, contains('.map((e) => codeFromJson(e))'));
+        expect(intJson, contains('.map((e) => e.value).whereNotNull()'));
+
+        const strModel = EnumModel(
+          name: 'Mode',
+          values: ['fast', 'slow'],
+          isInteger: false,
+          enumNames: [],
+        );
+        final ciJson = strModel.generateFromJsonToJson(false);
+        expect(
+          ciJson,
+          contains('e.value != null && e.value.toString().toLowerCase()'),
+        );
+        expect(ciJson, contains('.map((e) => modeFromJson(e?.toString()))'));
+      },
+    );
+
+    test(
+      'discovers allOf enums, typeless enums, x-ms-enum, nullable enums, and respects excludePaths',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'Base': {
+                'type': 'object',
+                'properties': {
+                  'kind': {
+                    'enum': ['a', 'b', null],
+                  },
+                },
+              },
+              'Child': {
+                'allOf': [
+                  {'\$ref': '#/components/schemas/Base'},
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'tier': {
+                        'type': 'string',
+                        'x-ms-enum': {
+                          'values': [
+                            {'value': 'free'},
+                            {'value': 'pro'},
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          'paths': {
+            '/internal/test': {
+              'get': {
+                'parameters': [
+                  {
+                    'name': 'state',
+                    'in': 'query',
+                    'schema': {
+                      'type': 'string',
+                      'enum': ['hidden'],
+                    },
+                  },
+                ],
+                'responses': {
+                  '200': {'description': 'OK'},
+                },
+              },
+            },
+          },
+        });
+
+        final generator = SwaggerEnumsGeneratorV3(
+          GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            excludePaths: [r'^/internal/'],
+          ),
+        );
+        final allEnums = generator.generateAllEnums(
+          fileName: 'api',
+          root: root,
+        );
+        final output = generator.generate(
+          root: root,
+          fileName: 'api',
+          allEnums: allEnums,
+        );
+
+        expect(output, contains('enum BaseKind'));
+        expect(output, contains('enum ChildTier'));
+        expect(output, isNot(contains('InternalTestGetState')));
+      },
+    );
   });
 }

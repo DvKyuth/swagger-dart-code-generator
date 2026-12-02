@@ -37,8 +37,25 @@ extension TypeExtension on String {
 
   String asList() => 'List<$this>';
 
-  String removeListOrStream() =>
-      replaceAll('List<', '').replaceAll('Stream<', '').replaceAll('>', '');
+  String removeListOrStream() {
+    var result = this;
+    final hasNullableSuffix = result.endsWith('?');
+    if (hasNullableSuffix) {
+      result = result.substring(0, result.length - 1);
+    }
+
+    while (true) {
+      if (result.startsWith('List<') && result.endsWith('>')) {
+        result = result.substring(5, result.length - 1);
+      } else if (result.startsWith('Stream<') && result.endsWith('>')) {
+        result = result.substring(7, result.length - 1);
+      } else {
+        break;
+      }
+    }
+
+    return hasNullableSuffix ? '$result?' : result;
+  }
 
   String asEnum() => 'enums.$this';
 
@@ -59,8 +76,9 @@ extension TypeExtension on String {
       return kDynamic;
     }
 
-    final result =
-        split('-').map((String str) => str.capitalize).toList().join();
+    final result = split(
+      '-',
+    ).map((String str) => str.capitalize).toList().join();
 
     return result;
   }

@@ -1,5 +1,7 @@
 import 'package:swagger_dart_code_generator/src/extensions/string_extension.dart';
 
+final _pathSeparatorRegex = RegExp(r'\\|\/');
+
 String getClassNameFromFileName(String file) {
   final name = removeFileExtension(file).replaceAll('-', '_');
   final result = name.split('_').map((String e) => e.capitalize);
@@ -11,5 +13,5 @@ String removeFileExtension(String file) {
 }
 
 String getFileNameBase(String filePath) {
-  return filePath.split(RegExp(r'\\|\/')).last.replaceAll('-', '_');
+  return filePath.split(_pathSeparatorRegex).last.replaceAll('-', '_');
 }

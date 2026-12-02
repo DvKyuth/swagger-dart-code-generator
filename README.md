@@ -83,17 +83,17 @@ targets:
 | **`input_folder`** | `-` | **`true`** | Path to folder with OpenAPI/Swagger files (`.swagger`, `.json`, `.yaml`, `.yml`), e.g. `lib/swaggers`. |
 | **`output_folder`** | `-` | **`true`** | Path to output folder, e.g. `lib/generated`. |
 | `input_urls` | `[]` | `false` | List of remote specification URLs (with optional `file_name`) to download before generation. |
-| `with_base_url` | `true` | `false` | If `false`, ignores the base URL defined in the specification. |
-| `add_base_path_to_requests` | `false` | `false` | Prepends the specification base path to all request paths. |
+| `with_base_url` | `true` | `false` | If `false`, ignores the base URL defined in the specification (`servers` in OpenAPI 3, `schemes` + `host` + `basePath` in Swagger 2). |
+| `add_base_path_to_requests` | `false` | `false` | Prepends the specification base path (from `basePath` or the first OpenAPI 3 `servers` URL path) to all request paths. |
 | `with_converter` | `true` | `false` | If `true`, generates `client_mapping.dart` and `$JsonSerializableConverter`. |
 | `ignore_headers` | `false` | `false` | If `true`, header parameters are not generated. |
 | `additional_headers` | `[]` | `false` | List of additional header names not specified in the OpenAPI document. |
 | `default_header_values_map` | `[]` | `false` | List of `{header_name, default_value}` entries for header parameters. |
-| `use_required_attribute_for_headers` | `true` | `false` | Option reserved for header requiredness configuration. |
+| `use_required_attribute_for_headers` | `true` | `false` | When `true`, required header parameters without default values are generated with `required`. |
 | `enums_case_sensitive` | `true` | `false` | If `false`, enum deserialization matches values case-insensitively. |
 | `include_paths` | `[]` | `false` | List of regex patterns; if non-empty, only matching paths are included. |
 | `exclude_paths` | `[]` | `false` | List of regex patterns; matching paths are excluded. |
-| `classes_with_nullabe_lists` | `[]` | `false` | List of regex strings; matching classes get nullable list defaults (`null`) instead of `[]`. |
+| `classes_with_nullabe_lists` | `[]` | `false` | List of regex strings; matching classes get nullable list defaults (`null`) instead of `[]` (also accepts `classes_with_nullable_lists`). |
 | `build_only_models` | `false` | `false` | If `true`, Chopper service classes and client mappings are not generated. |
 | `separate_models` | `false` | `false` | If `true`, generates models into a separate `.models.swagger.dart` file. |
 | `include_if_null` | `null` | `false` | Sets `@JsonKey(includeIfNull: ...)` when non-null. |
@@ -106,9 +106,10 @@ targets:
 | `nullable_models` | `[]` | `false` | List of model names whose properties should be forced nullable. |
 | `override_equals_and_hashcode` | `true` | `false` | Generates `operator ==` and `hashCode` on model classes; disable to reduce generated code size. |
 | `override_to_string` | `true` | `false` | Overrides `toString()` using `jsonEncode(this)`. |
-| `overriden_models` | `[]` | `false` | List of manually written models that replace generated ones. See [Overriden Models Implementation](#overriden-models-implementation). |
+| `overriden_models` | `[]` | `false` | List of manually written models that replace generated ones (also accepts `overridden_models`). See [Overriden Models Implementation](#overriden-models-implementation). |
 | `use_path_for_request_names` | `true` | `false` | Derives method names from request paths when `true`, or `operationId` when `false`. |
-| `multipart_file_type` | `List<int>` | `false` | Dart type used for single multipart file parameters (e.g. `List<int>`, `String`, or `MultipartFile`). Multi-file arrays use `List<MultipartFile>` for Chopper 8 compatibility. |
+| `multipart_file_type` | `List<int>` | `false` | Dart type used for single multipart file parameters (e.g. `List<int>`, `String`, or `MultipartFile`). Multi-file arrays use `List<MultipartFile>` for Chopper 8 compatibility, and `additionalProperties` binary maps use `Map<String, <multipart_file_type>>` (`@PartFileMap()`). |
+| `binary_file_type` | `List<int>` | `false` | Dart type used for `@Body()` on raw binary uploads (e.g. `List<int>`, `Uint8List`, or `Stream<List<int>>` for `application/octet-stream`, `image/*`, `video/*`, `audio/*`, `application/pdf`). |
 | `urlencoded_file_type` | `Map<String, String>` | `false` | Dart type used for `@Body()` on `application/x-www-form-urlencoded` requests without explicit schema properties. Schemas with properties generate typed `@Field()` parameters. |
 | `generate_first_succeed_response` | `true` | `false` | If `true`, uses the first 2xx response schema; otherwise `dynamic`. |
 | `page_width` | `null` | `false` | Line width passed to `DartFormatter` when formatting generated code. |

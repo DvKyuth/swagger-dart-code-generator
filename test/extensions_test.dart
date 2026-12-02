@@ -1,5 +1,7 @@
+import 'package:code_builder/code_builder.dart';
 import 'package:swagger_dart_code_generator/src/exception_words.dart';
 import 'package:swagger_dart_code_generator/src/extensions/file_name_extensions.dart';
+import 'package:swagger_dart_code_generator/src/extensions/parameter_extensions.dart';
 import 'package:swagger_dart_code_generator/src/extensions/string_extension.dart';
 import 'package:swagger_dart_code_generator/src/extensions/yaml_extensions.dart';
 import 'package:test/test.dart';
@@ -24,6 +26,12 @@ void main() {
     test('removeListOrStream', () {
       expect('List<User>'.removeListOrStream(), 'User');
       expect('List<User>?'.removeListOrStream(), 'User?');
+      expect('Stream<User>'.removeListOrStream(), 'User');
+      expect('List<List<User>>'.removeListOrStream(), 'User');
+      expect(
+        'Map<String, dynamic>'.removeListOrStream(),
+        'Map<String, dynamic>',
+      );
     });
 
     test('asParameterType converts hyphenated names to PascalCase', () {
@@ -92,6 +100,18 @@ tags:
           'runtimeType',
         ]),
       );
+    });
+  });
+
+  group('ParameterListExtension', () {
+    test('distinctParameters disambiguates duplicate parameter names', () {
+      final params = [
+        Parameter((p) => p..name = 'id'),
+        Parameter((p) => p..name = 'id'),
+        Parameter((p) => p..name = 'id'),
+      ];
+      final distinct = params.distinctParameters();
+      expect(distinct.map((p) => p.name).toList(), ['id', r'id$', r'id$$']);
     });
   });
 }

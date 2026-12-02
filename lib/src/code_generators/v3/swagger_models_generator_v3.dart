@@ -15,11 +15,11 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
     required List<EnumModel> allEnums,
   }) {
     final components = root.components;
-    final requestBodies = components?.requestBodies ?? {};
+    final requestBodies = <String, SwaggerSchema>{
+      ...?components?.requestBodies,
+      ...SwaggerModelsGeneratorV2(options).getRequestBodiesFromRequests(root),
+    };
     final responses = components?.responses ?? {};
-
-    requestBodies.addAll(
-        SwaggerModelsGeneratorV2(options).getRequestBodiesFromRequests(root));
 
     final formattedRequestBodies = <String, SwaggerSchema>{};
     requestBodies.forEach((key, value) {
@@ -33,9 +33,9 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
 
     final allClasses = {
       ...root.definitions,
-      ...root.components?.schemas ?? {},
+      ...?root.components?.schemas,
       ...formattedResponses,
-      ...formattedRequestBodies
+      ...formattedRequestBodies,
     };
 
     final distinctClasses = <String, SwaggerSchema>{};
@@ -54,41 +54,18 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
 
   @override
   List<String> getAllListEnumNames(SwaggerRoot root) {
-    final results = getEnumsFromRequests(root).map((e) => e.name).toList();
+    final results = <String>[];
 
-    final components = root.components;
-
-    final schemas = components?.schemas;
+    final schemas = root.components?.schemas;
 
     if (schemas != null) {
       schemas.forEach((className, schema) {
         if (schema.isListEnum) {
           results.add(getValidatedClassName(className.capitalize));
-          return;
         }
       });
     }
 
-    final resultsWithPrefix = results.map((element) {
-      return 'enums.$element';
-    }).toList();
-
-    return resultsWithPrefix;
-  }
-
-  @override
-  String getExtendsString(SwaggerSchema schema) {
-    final allOf = schema.allOf;
-    if (allOf.isNotEmpty) {
-      final refItem = allOf.firstWhere((m) => m.hasRef);
-
-      final ref = refItem.ref.split('/').last;
-
-      final className = getValidatedClassName(ref);
-
-      return 'extends $className';
-    }
-
-    return '';
+    return results.map((element) => 'enums.$element').toList();
   }
 }

@@ -12,14 +12,84 @@ import 'package:swagger_dart_code_generator/src/swagger_models/swagger_root.dart
 abstract class SwaggerGeneratorBase {
   GeneratorOptions get options;
 
-  String getValidatedClassName(
-    String className,
-  ) {
-    if (kBasicTypes.contains(className)) {
+  static final RegExp _nonWordOrUnderscoreRegex = RegExp(r'\W+|\_');
+  static final RegExp _startsWithDigitRegex = RegExp(r'^[0-9]');
+
+  final Map<String, String> _validatedClassNameCache = {};
+  List<RegExp>? _cutFromModelNamesRegexes;
+  List<RegExp>? _excludePathsRegexes;
+  List<RegExp>? _includePathsRegexes;
+  List<RegExp>? _nullableListRegexes;
+  Set<String>? _nullableModelsSet;
+
+  List<RegExp> get cutFromModelNamesRegexes =>
+      _cutFromModelNamesRegexes ??= options.cutFromModelNames
+          .where((p) => p.isNotEmpty)
+          .map(RegExp.new)
+          .toList();
+
+  List<RegExp> get excludePathsRegexes =>
+      _excludePathsRegexes ??= options.excludePaths.map(RegExp.new).toList();
+
+  List<RegExp> get includePathsRegexes =>
+      _includePathsRegexes ??= options.includePaths.map(RegExp.new).toList();
+
+  List<RegExp> get nullableListRegexes => _nullableListRegexes ??= options
+      .classesWithNullabeLists
+      .map(RegExp.new)
+      .toList();
+
+  Set<String> get nullableModelsSet =>
+      _nullableModelsSet ??= options.nullableModels.toSet();
+
+  /// Returns whether [path] passes `exclude_paths` and `include_paths` filters.
+  bool isPathIncluded(String path) {
+    if (excludePathsRegexes.any((r) => r.hasMatch(path))) {
+      return false;
+    }
+    if (includePathsRegexes.isNotEmpty &&
+        !includePathsRegexes.any((r) => r.hasMatch(path))) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Returns whether [className] matches any `classes_with_nullabe_lists` pattern.
+  bool hasNullableList(String className) {
+    if (nullableListRegexes.isEmpty) {
+      return false;
+    }
+    return nullableListRegexes.any((r) => r.hasMatch(className));
+  }
+
+  /// Returns whether [className] is overridden for [fileName].
+  bool isModelOverridden(String fileName, String className) {
+    if (options.overridenModels.isEmpty) {
+      return false;
+    }
+    final validated = getValidatedClassName(className);
+    return options.overridenModels.any(
+      (item) =>
+          item.fileName == fileName && item.overridenModels.contains(validated),
+    );
+  }
+
+  String getValidatedClassName(String className) {
+    final cached = _validatedClassNameCache[className];
+    if (cached != null) {
+      return cached;
+    }
+    final computed = _computeValidatedClassName(className);
+    _validatedClassNameCache[className] = computed;
+    return computed;
+  }
+
+  String _computeValidatedClassName(String className) {
+    if (kBasicTypesSet.contains(className)) {
       return className;
     }
 
-    if (exceptionWords.contains(className)) {
+    if (exceptionWordsSet.contains(className)) {
       className = '\$$className';
     }
 
@@ -36,25 +106,31 @@ abstract class SwaggerGeneratorBase {
     final words = className.split('\$');
 
     var result = words
-        .map((e) => e.pascalCase.split(RegExp(r'\W+|\_')).map((String str) => str.capitalize).join())
+        .map(
+          (e) => e.pascalCase
+              .split(_nonWordOrUnderscoreRegex)
+              .map((String str) => str.capitalize)
+              .join(),
+        )
         .join('\$');
 
-    for (final pattern in options.cutFromModelNames) {
-      if (pattern.isNotEmpty) {
-        result = result.replaceFirst(RegExp(pattern), '');
+    for (final regex in cutFromModelNamesRegexes) {
+      final stripped = result.replaceFirst(regex, '');
+      if (stripped.isNotEmpty) {
+        result = stripped;
       }
     }
 
-    if (kKeyClasses.contains(result)) {
+    if (kKeyClassesSet.contains(result)) {
       return '$result\$';
     }
 
-    if (isEnum) {
-      return 'enums.$result';
+    if (_startsWithDigitRegex.hasMatch(result)) {
+      result = '\$$result';
     }
 
-    if (result.startsWith(RegExp('[0-9]'))) {
-      return '\$$result';
+    if (isEnum) {
+      return 'enums.${result.replaceAll('\$\$', '\$')}';
     }
 
     return result.replaceAll('\$\$', '\$');
@@ -64,7 +140,11 @@ abstract class SwaggerGeneratorBase {
     return getValidatedClassName('${className.capitalize}_$enumName');
   }
 
-  String generateRequestEnumName(String path, String requestType, String parameterName) {
+  String generateRequestEnumName(
+    String path,
+    String requestType,
+    String parameterName,
+  ) {
     if (path == '/') {
       path = '\$';
     }
@@ -74,27 +154,22 @@ abstract class SwaggerGeneratorBase {
 
     final correctedPath = generateFieldName(path);
 
-    final result = '${correctedPath.capitalize}${requestType.capitalize}${parameterName.capitalize}';
+    final result =
+        '${correctedPath.capitalize}${requestType.capitalize}${parameterName.capitalize}';
 
     return getValidatedClassName(result);
   }
 
   String generateFieldName(String jsonKey) {
-    final forbiddenCharacters = <String>['#'];
-
     jsonKey = jsonKey.camelCase;
 
-    for (var element in forbiddenCharacters) {
-      if (jsonKey.startsWith(element)) {
-        jsonKey = '\$forbiddenFieldName';
-      }
+    if (jsonKey.startsWith('#')) {
+      jsonKey = '\$forbiddenFieldName';
     }
 
-    if (jsonKey.startsWith(RegExp('[0-9]')) || exceptionWords.contains(jsonKey)) {
-      jsonKey = '\$$jsonKey';
-    }
-
-    if (kBasicTypes.contains(jsonKey)) {
+    if (_startsWithDigitRegex.hasMatch(jsonKey) ||
+        exceptionWordsSet.contains(jsonKey) ||
+        kBasicTypesSet.contains(jsonKey)) {
       jsonKey = '\$$jsonKey';
     }
 
@@ -103,39 +178,61 @@ abstract class SwaggerGeneratorBase {
 
   List<SwaggerEnum> getEnumsFromRequests(SwaggerRoot swaggerRoot) {
     final enums = <SwaggerEnum>[];
+    final seenNames = <String>{};
 
-    //Link defined parameters with requests
-    swaggerRoot.paths.forEach((String path, SwaggerPath swaggerPath) {
-      swaggerPath.requests.forEach((String req, SwaggerRequest swaggerRequest) {
-        swaggerRequest.parameters =
-            swaggerRequest.parameters.map((SwaggerRequestParameter parameter) => getOriginalOrOverriddenRequestParameter(parameter, swaggerRoot.components?.parameters.values.toList() ?? [])).toList();
-      });
-    });
+    final definedParameters = <String, SwaggerRequestParameter>{
+      ...swaggerRoot.parameters,
+      ...?swaggerRoot.components?.parameters,
+    };
 
     swaggerRoot.paths.forEach((String path, SwaggerPath swaggerPath) {
-      swaggerPath.requests.forEach((String requestType, SwaggerRequest swaggerRequest) {
-        if (swaggerRequest.parameters.isEmpty) {
-          return;
-        }
+      if (!isPathIncluded(path)) {
+        return;
+      }
 
-        for (var p = 0; p < swaggerRequest.parameters.length; p++) {
-          final swaggerRequestParameter = swaggerRequest.parameters[p];
+      swaggerPath.requests.forEach((
+        String requestType,
+        SwaggerRequest swaggerRequest,
+      ) {
+        final combinedParams = [
+          ...swaggerPath.parameters,
+          ...swaggerRequest.parameters,
+        ];
 
-          var name = generateRequestEnumName(path, requestType, swaggerRequestParameter.name);
+        for (final rawParam in combinedParams) {
+          final swaggerRequestParameter = rawParam.ref.isNotEmpty
+              ? (definedParameters[rawParam.ref.getUnformattedRef()] ??
+                    rawParam)
+              : rawParam;
 
-          if (enums.any((element) => element.name == name)) {
+          final name = generateRequestEnumName(
+            path,
+            requestType,
+            swaggerRequestParameter.name,
+          );
+
+          if (seenNames.contains(name)) {
             continue;
           }
 
-          final enumValues = swaggerRequestParameter.schema?.enumValues ?? swaggerRequestParameter.items?.enumValues ?? [];
+          final enumValues =
+              swaggerRequestParameter.schema?.enumValues ??
+              swaggerRequestParameter.items?.enumValues ??
+              swaggerRequestParameter.enumValues;
 
           if (enumValues.isNotEmpty) {
+            seenNames.add(name);
             enums.add(
               SwaggerEnum(
                 name: name,
-                isInteger: kIntegerTypes.contains(
-                  swaggerRequestParameter.schema?.type,
-                ),
+                isInteger:
+                    kIntegerTypesSet.contains(
+                      swaggerRequestParameter.schema?.type,
+                    ) ||
+                    kIntegerTypesSet.contains(
+                      swaggerRequestParameter.items?.type,
+                    ) ||
+                    kIntegerTypesSet.contains(swaggerRequestParameter.type),
                 defaultValue: swaggerRequestParameter.schema?.defaultValue,
               ),
             );
@@ -147,14 +244,20 @@ abstract class SwaggerGeneratorBase {
     return enums;
   }
 
-  SwaggerRequestParameter getOriginalOrOverriddenRequestParameter(SwaggerRequestParameter swaggerRequestParameter, List<SwaggerRequestParameter> definedParameters) {
+  SwaggerRequestParameter getOriginalOrOverriddenRequestParameter(
+    SwaggerRequestParameter swaggerRequestParameter,
+    List<SwaggerRequestParameter> definedParameters,
+  ) {
     if (swaggerRequestParameter.ref.isEmpty || definedParameters.isEmpty) {
       return swaggerRequestParameter;
     }
 
     final parameterClassName = swaggerRequestParameter.ref.split('/').last;
 
-    final neededParameter = definedParameters.firstWhere((SwaggerRequestParameter element) => element.key == parameterClassName, orElse: () => swaggerRequestParameter);
+    final neededParameter = definedParameters.firstWhere(
+      (SwaggerRequestParameter element) => element.key == parameterClassName,
+      orElse: () => swaggerRequestParameter,
+    );
 
     return neededParameter;
   }

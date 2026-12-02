@@ -18,13 +18,18 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
 
   SwaggerModelsGenerator(this._options);
 
+  static final RegExp _generatedFieldRegex = RegExp(
+    r'^\s*final\s+(.+?)\s+([^\s;]+);$',
+    multiLine: true,
+  );
+  static final RegExp _nonWordOrUnderscoreRegex = RegExp(r'\W+|\_');
+  static final RegExp _startsWithDigitRegex = RegExp(r'^[0-9]');
+
   String generate({
     required SwaggerRoot root,
     required String fileName,
     required List<EnumModel> allEnums,
   });
-
-  String getExtendsString(SwaggerSchema schema);
 
   List<String> getAllListEnumNames(SwaggerRoot root);
 
@@ -38,37 +43,59 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     List<String> allEnumNames,
     List<String> allEnumListNames,
     Map<String, SwaggerSchema> allClasses,
-    String fileName,
-  ) {
-    if (options.overridenModels
-            .firstWhereOrNull((e) => e.fileName == fileName)
-            ?.overridenModels
-            .contains(getValidatedClassName(className)) ==
-        true) {
+    String fileName, {
+    Map<String, String>? basicTypesMap,
+    Set<String>? allEnumNamesSet,
+  }) {
+    final validatedClassName = getValidatedClassName(className);
+    if (isModelOverridden(fileName, validatedClassName)) {
       return '';
     }
 
-    if (schema.isEnum) {
+    if (schema.isEnum || schema.isListEnum) {
       return '';
     }
+
+    final resolvedBasicTypes =
+        basicTypesMap ?? generateBasicTypesMapFromSchemas(root);
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
     if (schema.ref.isNotEmpty) {
+      final targetName = schema.ref.getUnformattedRef();
+      final targetValidated = getValidatedClassName(targetName);
+      final targetType =
+          resolvedBasicTypes[targetName] ??
+          (enumNamesSet.contains(targetValidated)
+              ? 'enums.$targetValidated'
+              : '$targetValidated${options.modelPostfix}');
+      if (targetType == validatedClassName) {
+        return '';
+      }
+      return 'typedef $validatedClassName = $targetType;';
+    }
+
+    if (kBasicSwaggerTypesSet.contains(schema.type.toLowerCase())) {
       return '';
     }
 
-    if (kBasicSwaggerTypes.contains(schema.type.toLowerCase())) {
-      return '';
-    }
-
-    if (schema.isListEnum) {
-      return '';
+    if (schema.type == kObject &&
+        schema.properties.isEmpty &&
+        schema.allOf.isEmpty &&
+        schema.hasAdditionalProperties) {
+      final mapType = _resolveAdditionalPropertiesMapType(
+        schema.additionalPropertiesSchema,
+        enumNamesSet,
+        resolvedBasicTypes,
+        allClasses,
+      );
+      return 'typedef $validatedClassName = $mapType;';
     }
 
     if (schema.anyOf.isNotEmpty) {
       if (schema.type == kObject) {
-        return 'typedef $className = Map<String, dynamic>;';
+        return 'typedef $validatedClassName = $kMapStringDynamic;';
       } else {
-        return 'typedef $className = Object;';
+        return 'typedef $validatedClassName = Object;';
       }
     }
 
@@ -78,35 +105,31 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
       if (items != null) {
         if (items.hasRef) {
           final ref = items.ref;
-
+          final rawRef = ref.getUnformattedRef();
           final itemSchema =
-              allClasses[getValidatedClassName(ref.getUnformattedRef())];
+              allClasses[rawRef] ?? allClasses[getValidatedClassName(rawRef)];
 
-          if (itemSchema != null && kBasicTypes.contains(itemSchema.type)) {
-            return 'typedef $className = List<${kBasicTypesMap[itemSchema.type]}>;';
+          if (itemSchema != null && kBasicTypesSet.contains(itemSchema.type)) {
+            return 'typedef $validatedClassName = List<${kBasicTypesMap[itemSchema.type]}>;';
           }
 
-          final itemType = getValidatedClassName(ref.getUnformattedRef());
-          return 'typedef $className = List<$itemType>;';
+          final itemType = getValidatedClassName(rawRef);
+          return 'typedef $validatedClassName = List<$itemType>;';
         }
 
         final itemsType = items.type;
 
-        if (kBasicTypes.contains(itemsType)) {
-          return 'typedef $className = List<${kBasicTypesMap[itemsType]}>;';
+        if (kBasicTypesSet.contains(itemsType)) {
+          return 'typedef $validatedClassName = List<${kBasicTypesMap[itemsType]}>;';
         }
 
-        if (itemsType != kObject) {
-          return 'typedef $className = List<Object>;';
+        if (itemsType != kObject && items.properties.isEmpty) {
+          return 'typedef $validatedClassName = List<Object>;';
         }
 
-        final itemClassName = '$className\$Item';
+        final itemClassName = '$validatedClassName\$Item';
 
-        if (options.overridenModels
-                .firstWhereOrNull((e) => e.fileName == fileName)
-                ?.overridenModels
-                .contains(getValidatedClassName(itemClassName)) ==
-            true) {
+        if (isModelOverridden(fileName, itemClassName)) {
           return '';
         }
 
@@ -120,12 +143,14 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
           allEnumNames,
           allEnumListNames,
           allClasses,
+          basicTypesMap: resolvedBasicTypes,
+          allEnumNamesSet: enumNamesSet,
         );
 
-        return 'typedef $className = List<$itemClassName>; $resultClass';
+        return 'typedef $validatedClassName = List<$itemClassName>; $resultClass';
       }
 
-      return 'typedef $className = List<Object>;';
+      return 'typedef $validatedClassName = List<Object>;';
     }
 
     return generateModelClassString(
@@ -138,6 +163,8 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
       allEnumNames,
       allEnumListNames,
       allClasses,
+      basicTypesMap: resolvedBasicTypes,
+      allEnumNamesSet: enumNamesSet,
     );
   }
 
@@ -147,28 +174,34 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     final result = <String, SwaggerSchema>{};
 
     classes.forEach((classKey, schema) {
-      final properties = {
+      final properties = <String, SwaggerSchema>{
         ...schema.properties,
-        ...schema.items?.properties ?? {},
+        ...?schema.items?.properties,
       };
 
-      for (var element in schema.allOf) {
+      for (final element in schema.allOf) {
         properties.addAll(element.properties);
 
         if (element.ref.isNotEmpty) {
-          final neededClass = classes[element.ref.getUnformattedRef()];
+          final rawRef = element.ref.getUnformattedRef();
+          final neededClass =
+              classes[rawRef] ?? classes[getValidatedClassName(rawRef)];
           properties.addAll(neededClass?.properties ?? {});
         }
       }
 
       final shouldUseItemsProperties =
           schema.items?.properties.isNotEmpty == true;
+      final validatedClassKey = getValidatedClassName(classKey);
 
-      properties.forEach((propertyKey, propSchema) {
+      properties.forEach((propertyKey, rawPropSchema) {
+        final propSchema =
+            rawPropSchema.unwrappedNullableUnion ?? rawPropSchema;
         final itemPart = shouldUseItemsProperties ? '\$Item\$' : '\$';
 
         final innerClassName = getValidatedClassName(
-            '${getValidatedClassName(classKey)}$itemPart${getValidatedClassName(propertyKey)}');
+          '$validatedClassKey$itemPart${getValidatedClassName(propertyKey)}',
+        );
 
         if (propSchema.properties.isNotEmpty) {
           result[innerClassName] = propSchema;
@@ -177,15 +210,16 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
         final items = propSchema.items;
 
         if (items != null && items.properties.isNotEmpty) {
-          propSchema.type = 'object';
-
           result['$innerClassName\$Item'] = items;
         }
       });
 
       if (schema.items != null) {
-        result.addAll(getClassesFromInnerClasses(
-            {'${getValidatedClassName(classKey)}\$item': schema.items!}));
+        result.addAll(
+          getClassesFromInnerClasses({
+            '$validatedClassKey\$item': schema.items!,
+          }),
+        );
       }
     });
 
@@ -198,32 +232,28 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
 
   Map<String, SwaggerSchema> getClassesFromResponses(SwaggerRoot root) {
     final results = <String, SwaggerSchema>{};
+    Map<String, SwaggerSchema>? cachedRootSchemas;
 
-    final paths = root.paths;
+    root.paths.forEach((key, path) {
+      if (!isPathIncluded(key)) {
+        return;
+      }
 
-    paths.forEach((key, path) {
       path.requests.forEach((operation, request) {
-        if (!supportedRequestTypes.contains(operation.toLowerCase())) {
+        if (!supportedRequestTypesSet.contains(operation.toLowerCase())) {
           return;
         }
 
-        if (options.excludePaths.isNotEmpty &&
-            options.excludePaths
-                .any((exclPath) => RegExp(exclPath).hasMatch(key))) {
+        final succeedResponses = SwaggerRequestsGenerator.getSucceedResponses(
+          responses: request.responses,
+        );
+        if (succeedResponses.isEmpty) {
           return;
         }
 
-        if (options.includePaths.isNotEmpty &&
-            !options.includePaths
-                .any((inclPath) => RegExp(inclPath).hasMatch(key))) {
-          return;
-        }
-        final responses = request.responses;
-
-        final neededResponse = responses['200'] ?? responses['201'];
-
+        final neededResponse = succeedResponses.first;
         final neededSchema =
-            neededResponse?.schema ?? neededResponse?.content?.schema;
+            neededResponse.schema ?? neededResponse.content?.schema;
 
         if (neededSchema != null &&
             neededSchema.type == kObject &&
@@ -235,13 +265,17 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
         } else if (neededSchema != null &&
             neededSchema.title.isNotEmpty &&
             neededSchema.allOf.isNotEmpty) {
+          cachedRootSchemas ??= root.allSchemas;
           final properties = <String, SwaggerSchema>{};
 
           for (final allOf in neededSchema.allOf) {
             properties.addAll(allOf.properties);
 
             if (allOf.ref.isNotEmpty) {
-              final schema = root.allSchemas[allOf.ref.getUnformattedRef()];
+              final rawRef = allOf.ref.getUnformattedRef();
+              final schema =
+                  cachedRootSchemas![rawRef] ??
+                  cachedRootSchemas![getValidatedClassName(rawRef)];
               properties.addAll(schema?.properties ?? {});
             }
           }
@@ -272,51 +306,69 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     final converters = generateJsonConverters();
     final allEnumsString = generateEnumsMethods
         ? allEnums
-            .map((e) => e.generateFromJsonToJson(options.enumsCaseSensitive))
-            .join()
+              .map((e) => e.generateFromJsonToJson(options.enumsCaseSensitive))
+              .join()
         : '';
 
     final allEnumListNames = getAllListEnumNames(root);
+    final allEnumNamesList = allEnums.map((e) => e.name).toList();
+    final allEnumNamesSet = allEnumNamesList.toSet();
+    final basicTypesMap = generateBasicTypesMapFromSchemas(root);
 
     final classesFromResponses = getClassesFromResponses(root);
     classes.addAll(classesFromResponses);
 
     final classesFromInnerClasses = getClassesFromInnerClasses(classes);
-
     classes.addAll(classesFromInnerClasses);
 
     if (classes.isEmpty) {
       return allEnumsString;
     }
 
-    var results = classes.keys.map((String className) {
+    final resultsBuffer = StringBuffer();
+    var isFirst = true;
+
+    for (final entry in classes.entries) {
+      final className = entry.key;
       if (className == 'enum') {
-        return '';
+        continue;
       }
 
-      final currentClass = classes[className]!;
-
-      return generateModelClassContent(
+      final generated = generateModelClassContent(
         root,
         className.pascalCase,
-        currentClass,
+        entry.value,
         classes,
         options.defaultValuesMap,
         options.classesWithNullabeLists,
-        allEnums.map((e) => e.name).toList(),
+        allEnumNamesList,
         allEnumListNames,
         classes,
         fileName,
+        basicTypesMap: basicTypesMap,
+        allEnumNamesSet: allEnumNamesSet,
       );
-    }).join('\n');
 
-    final listEnums = getAllListEnumNames(root);
-
-    for (var listEnum in listEnums) {
-      results = results.replaceAll(' $listEnum ', ' List<$listEnum> ');
+      if (!isFirst) {
+        resultsBuffer.write('\n');
+      }
+      isFirst = false;
+      resultsBuffer.write(generated);
     }
 
-    return converters + results + allEnumsString;
+    var results = resultsBuffer.toString();
+
+    if (allEnumListNames.isNotEmpty) {
+      final pattern = RegExp(
+        ' (${allEnumListNames.map(RegExp.escape).join('|')}) ',
+      );
+      results = results.replaceAllMapped(
+        pattern,
+        (match) => ' List<${match.group(1)}> ',
+      );
+    }
+
+    return '$converters$results$allEnumsString';
   }
 
   static String getValidatedParameterName(String parameterName) {
@@ -333,27 +385,54 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     final words = parameterName.split('\$');
 
     final result = words
-        .map((e) => e
-            .split(RegExp(r'\W+|\_'))
-            .mapIndexed(
-                (int index, String str) => index == 0 ? str : str.capitalize)
-            .join())
+        .map(
+          (e) => e
+              .split(_nonWordOrUnderscoreRegex)
+              .mapIndexed(
+                (int index, String str) => index == 0 ? str : str.capitalize,
+              )
+              .join(),
+        )
         .join('\$');
 
     if (isEnum) {
       return 'enums.$result';
     }
 
-    if (exceptionWords.contains(result.camelCase) ||
-        kBasicTypes.contains(result.camelCase)) {
-      return '\$$result';
+    final camel = result.camelCase;
+    if (_startsWithDigitRegex.hasMatch(camel) ||
+        exceptionWordsSet.contains(camel) ||
+        kBasicTypesSet.contains(camel)) {
+      return '\$$camel';
     }
 
     if (result.isEmpty) {
       return kUndefinedParameter;
     }
 
-    return result.camelCase;
+    return camel;
+  }
+
+  String _resolveFieldName(String rawKey, Set<String> usedNames) {
+    var name = getValidatedParameterName(rawKey).asParameterName();
+    if (name.startsWith('#')) {
+      name = '\$forbiddenFieldName';
+    }
+    if (_startsWithDigitRegex.hasMatch(name) ||
+        exceptionWordsSet.contains(name) ||
+        kBasicTypesSet.contains(name)) {
+      if (!name.startsWith('\$')) {
+        name = '\$$name';
+      }
+    }
+    if (name.isEmpty) {
+      name = '\$';
+    }
+    while (usedNames.contains(name)) {
+      name = '\$$name';
+    }
+    usedNames.add(name);
+    return name;
   }
 
   String getParameterTypeName(
@@ -371,7 +450,8 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
 
     if (parameter.properties.isNotEmpty) {
       return getValidatedClassName(
-          '${getValidatedClassName(className)}\$${getValidatedClassName(parameterName)}$modelPostfix');
+        '${getValidatedClassName(className)}\$${getValidatedClassName(parameterName)}$modelPostfix',
+      );
     }
 
     if (parameter.items?.properties.isNotEmpty == true) {
@@ -412,7 +492,12 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
       case 'array':
         final items = parameter.items;
         final typeName = getParameterTypeName(
-            className, parameterName, items, modelPostfix, null);
+          className,
+          parameterName,
+          items,
+          modelPostfix,
+          null,
+        );
         return 'List<$typeName>';
       default:
         return 'Object';
@@ -423,10 +508,16 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     switch (map.typeName) {
       case 'int':
       case 'double':
+      case 'num':
       case 'bool':
         return map.defaultValue;
       default:
-        return "'${map.defaultValue}'";
+        if (map.typeName.startsWith('List') ||
+            map.typeName.startsWith('Map') ||
+            map.typeName.startsWith('Set')) {
+          return map.defaultValue;
+        }
+        return "'${_validatePropertyKey(map.defaultValue)}'";
     }
   }
 
@@ -439,8 +530,9 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
   }
 
   String generatePropertyJsonConverterAnnotation(SwaggerSchema schema) {
-    final override =
-        schema.type == 'string' ? options.scalars[schema.format] : null;
+    final override = schema.type == 'string'
+        ? options.scalars[schema.format]
+        : null;
     if (override == null) {
       return '';
     }
@@ -453,12 +545,12 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
       return '';
     }
 
-    var result = '';
+    final result = StringBuffer();
 
     for (final MapEntry(:key, :value) in options.scalars.entries) {
       final className = '_\$${key.pascalCase}JsonConverter';
 
-      result += '''
+      result.write('''
 class $className implements json.JsonConverter<${value.type}, String> {
   const $className();
 
@@ -468,10 +560,10 @@ class $className implements json.JsonConverter<${value.type}, String> {
   @override
   toJson(json) => ${value.serialize.isEmpty ? 'json.toString()' : '${value.serialize}(json)'};
 }
-''';
+''');
     }
 
-    return result;
+    return result.toString();
   }
 
   String generatePropertyContentByDefault({
@@ -482,6 +574,8 @@ class $className implements json.JsonConverter<${value.type}, String> {
     required List<String> allEnumListNames,
     required List<String> requiredProperties,
     required bool isDeprecated,
+    String className = '',
+    bool forceNullable = false,
   }) {
     var typeName = '';
 
@@ -493,37 +587,39 @@ class $className implements json.JsonConverter<${value.type}, String> {
       typeName = kDynamic;
     }
 
-    propertyKey = propertyKey.replaceAll('\$', '\\\$');
+    final escapedKey = _validatePropertyKey(propertyKey);
+    final isPropNullable =
+        forceNullable ||
+        isNullable(
+          className.isEmpty ? typeName : className,
+          requiredProperties,
+          propertyKey,
+          prop,
+        );
 
     final unknownEnumValue = generateEnumValue(
       allEnumNames: allEnumNames,
       allEnumListNames: allEnumListNames,
       propertyName: propertyName,
-      typeName: typeName.toString(),
+      typeName: typeName,
       defaultValue: prop.defaultValue,
       isList: false,
-      isNullable: isNullable(typeName, [], propertyKey, prop),
+      isNullable: isPropNullable,
     );
 
     final dateToJsonValue = generateToJsonForDate(prop);
 
     final includeIfNullString = generateIncludeIfNullString();
 
-    if (typeName != kDynamic &&
-        (prop.shouldBeNullable || options.nullableModels.contains(typeName))) {
-      typeName = typeName.makeNullable();
-    }
-
-    if (requiredProperties.isNotEmpty &&
-        !requiredProperties.contains(propertyKey)) {
+    if (typeName != kDynamic && isPropNullable) {
       typeName = typeName.makeNullable();
     }
 
     final jsonKeyContent =
-        "@JsonKey(name: '$propertyKey'$includeIfNullString$dateToJsonValue${unknownEnumValue.jsonKey})\n";
+        "@JsonKey(name: '$escapedKey'$includeIfNullString$dateToJsonValue${unknownEnumValue.jsonKey})\n";
     final deprecatedContent = isDeprecated ? '@deprecated\n' : '';
 
-    return '\t$jsonKeyContent$deprecatedContent\tfinal $typeName ${generateFieldName(propertyName)};${unknownEnumValue.fromJson}';
+    return '\t$jsonKeyContent$deprecatedContent\tfinal $typeName $propertyName;${unknownEnumValue.fromJson}';
   }
 
   JsonEnumValue generateEnumValue({
@@ -552,16 +648,16 @@ class $className implements json.JsonConverter<${value.type}, String> {
       final String toJsonSuffix;
 
       var defaultValueSuffix = '';
+      final nullableListForClass = isList && hasNullableList(className);
 
-      if (isList && options.classesWithNullabeLists.contains(className)) {
+      if (nullableListForClass) {
         defaultValueSuffix = 'defaultValue: null,';
       }
 
       if (isList) {
-        fromJsonSuffix =
-            options.classesWithNullabeLists.contains(className) && isList
-                ? 'NullableListFromJson'
-                : 'ListFromJson';
+        fromJsonSuffix = nullableListForClass
+            ? 'NullableListFromJson'
+            : 'ListFromJson';
         toJsonSuffix = 'ListToJson';
       } else {
         fromJsonSuffix = isNullable ? 'NullableFromJson' : 'FromJson';
@@ -579,7 +675,15 @@ class $className implements json.JsonConverter<${value.type}, String> {
           valueType = 'List';
           returnType = 'List<$validatedTypeName>';
           final defaultValues = defaultValue
-              .map((e) => '$validatedTypeName.${e.toString().camelCase}')
+              .map((e) {
+                final validatedField = EnumModel.getValidatedEnumFieldName(
+                  e?.toString() ?? '',
+                  e?.toString() ?? '',
+                  false,
+                  const [],
+                );
+                return '$validatedTypeName.${validatedField.substring(0, validatedField.indexOf('('))}';
+              })
               .join(', ');
           defaultValueString = '[$defaultValues]';
         } else {
@@ -589,29 +693,26 @@ class $className implements json.JsonConverter<${value.type}, String> {
             defaultValue?.toString() ?? '',
             defaultValue?.toString() ?? '',
             false,
-            [],
+            const [],
           );
 
           defaultValueString =
               '$validatedTypeName.${defaultValueCamelCase.substring(0, defaultValueCamelCase.indexOf('('))}';
         }
 
-        if ((options.classesWithNullabeLists.contains(className) && isList) ||
-            isNullable) {
+        if (nullableListForClass || isNullable) {
           returnType = '$returnType?';
         }
 
-        fromJson = '''
+        fromJson =
+            '''
 
 static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fromJsonSuffix(value, $defaultValueString);
             ''';
       }
     }
 
-    return JsonEnumValue(
-      jsonKey: jsonKey,
-      fromJson: fromJson,
-    );
+    return JsonEnumValue(jsonKey: jsonKey, fromJson: fromJson);
   }
 
   String generateToJsonForDate(SwaggerSchema map) {
@@ -634,7 +735,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     SwaggerSchema prop,
   ) {
     return prop.shouldBeNullable ||
-        options.nullableModels.contains(className) ||
+        nullableModelsSet.contains(className) ||
         !requiredProperties.contains(propertyKey);
   }
 
@@ -663,29 +764,41 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     List<String> allEnumNames,
     List<String> allEnumListNames,
     Map<String, String> basicTypesMap,
-    List<String> requiredProperties,
-  ) {
+    List<String> requiredProperties, {
+    Set<String>? allEnumNamesSet,
+    bool forceNullable = false,
+  }) {
     final propertySchema = prop.schema!;
-    var parameterName = propertySchema.ref.split('/').last;
+    final parameterName = propertySchema.ref.split('/').last;
 
     String typeName;
     if (basicTypesMap.containsKey(parameterName)) {
       typeName = basicTypesMap[parameterName]!;
     } else {
-      typeName = getValidatedClassName(getParameterTypeName(
-          className, propertyName, prop, options.modelPostfix, parameterName));
+      typeName = getValidatedClassName(
+        getParameterTypeName(
+          className,
+          propertyName,
+          prop,
+          options.modelPostfix,
+          parameterName,
+        ),
+      );
     }
 
     final includeIfNullString = generateIncludeIfNullString();
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
-    final allEnumsNamesWithoutPrefix =
-        allEnumNames.map((e) => e.replaceFirst('enums.', '')).toList();
-
-    if (allEnumsNamesWithoutPrefix.contains(typeName)) {
-      typeName = 'enums.$typeName';
-    } else {
+    if (enumNamesSet.contains(typeName) ||
+        enumNamesSet.contains('enums.$typeName')) {
+      typeName = typeName.startsWith('enums.') ? typeName : 'enums.$typeName';
+    } else if (!basicTypesMap.containsKey(parameterName)) {
       typeName += options.modelPostfix;
     }
+
+    final isPropNullable =
+        forceNullable ||
+        isNullable(className, requiredProperties, propertyKey, prop);
 
     final unknownEnumValue = generateEnumValue(
       allEnumNames: allEnumNames,
@@ -694,27 +807,32 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       typeName: typeName,
       defaultValue: prop.defaultValue,
       isList: false,
-      isNullable: isNullable(className, requiredProperties, propertyKey, prop),
+      isNullable: isPropNullable,
+      className: className,
     );
 
     final dateToJsonValue = generateToJsonForDate(prop);
 
     final jsonKeyContent =
         "@JsonKey(name: '${_validatePropertyKey(propertyKey)}'$includeIfNullString${unknownEnumValue.jsonKey}$dateToJsonValue)\n";
-    final deprecatedContent =
-        propertySchema.deprecated ? kDeprecatedAnnotation : '';
+    final deprecatedContent = propertySchema.deprecated
+        ? kDeprecatedAnnotation
+        : '';
 
-    if (prop.shouldBeNullable ||
-        (options.nullableModels.contains(className) &&
-            !requiredProperties.contains(propertyKey))) {
+    if (isPropNullable) {
       typeName = typeName.makeNullable();
     }
 
-    return '\t$jsonKeyContent$deprecatedContent\tfinal $typeName ${generateFieldName(propertyName)};${unknownEnumValue.fromJson}';
+    return '\t$jsonKeyContent$deprecatedContent\tfinal $typeName $propertyName;${unknownEnumValue.fromJson}';
   }
 
   String _validatePropertyKey(String key) {
-    return key.replaceAll('\$', '\\\$');
+    return key
+        .replaceAll('\\', '\\\\')
+        .replaceAll('\$', '\\\$')
+        .replaceAll('\'', '\\\'')
+        .replaceAll('\n', '\\n')
+        .replaceAll('\r', '\\r');
   }
 
   String generatePropertyContentByAllOf({
@@ -726,36 +844,61 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     required String propertyName,
     required List<String> requiredProperties,
     required Map<String, String> basicTypesMap,
+    Set<String>? allEnumNamesSet,
+    bool forceNullable = false,
   }) {
     final allOf = prop.allOf;
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
+    final nonNullBranches = allOf
+        .where((e) => !(e.type == 'null' && !e.hasRef && e.properties.isEmpty))
+        .toList();
+
+    final refElements = nonNullBranches.where((e) => e.hasRef).toList();
+    final objectElements = nonNullBranches
+        .where((e) => e.properties.isNotEmpty)
+        .toList();
+
     String typeName;
 
-    if (allOf
-            .where((element) =>
-                element.ref.isNotEmpty || element.properties.isNotEmpty)
-            .length >
-        1) {
+    if (refElements.length + objectElements.length > 1) {
       typeName = kDynamic;
-    } else if (allOf.first.ref.isNotEmpty) {
-      var className = allOf.first.ref.getRef();
+    } else if (refElements.length == 1) {
+      final rawRef = refElements.first.ref.getUnformattedRef();
+      final validatedRef = getValidatedClassName(rawRef);
 
-      if (allEnumNames.contains(className)) {
-        className = 'enums.$className';
+      if (basicTypesMap.containsKey(rawRef)) {
+        typeName = basicTypesMap[rawRef]!;
+      } else if (enumNamesSet.contains(validatedRef) ||
+          enumNamesSet.contains('enums.$validatedRef')) {
+        typeName = 'enums.$validatedRef';
+      } else {
+        typeName = '$validatedRef${options.modelPostfix}';
       }
-
-      typeName = getValidatedClassName(className);
-    } else if (allOf.first.type.isNotEmpty &&
-        kBasicTypesMap.containsKey(allOf.first.type)) {
-      typeName = kBasicTypesMap[allOf.first.type]!;
     } else {
-      typeName = kDynamic;
-    }
-
-    if (basicTypesMap.containsKey(typeName)) {
-      typeName = basicTypesMap[typeName]!;
+      final typedBranch = nonNullBranches.firstWhereOrNull(
+        (e) => e.type.isNotEmpty,
+      );
+      if (typedBranch != null) {
+        typeName = getParameterTypeName(
+          className,
+          propertyKey,
+          typedBranch,
+          options.modelPostfix,
+          null,
+        );
+        if (enumNamesSet.contains(typeName)) {
+          typeName = 'enums.$typeName';
+        }
+      } else {
+        typeName = kDynamic;
+      }
     }
 
     final includeIfNullString = generateIncludeIfNullString();
+
+    final isPropNullable =
+        forceNullable ||
+        isNullable(className, requiredProperties, propertyKey, prop);
 
     final unknownEnumValue = generateEnumValue(
       allEnumNames: allEnumNames,
@@ -765,7 +908,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       defaultValue: prop.defaultValue,
       isList: false,
       className: className,
-      isNullable: isNullable(className, requiredProperties, propertyKey, prop),
+      isNullable: isPropNullable,
     );
 
     final jsonKeyContent =
@@ -773,9 +916,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
 
     final deprecatedContent = prop.deprecated ? kDeprecatedAnnotation : '';
 
-    if (prop.shouldBeNullable ||
-        options.nullableModels.contains(className) ||
-        !requiredProperties.contains(propertyKey)) {
+    if (isPropNullable) {
       typeName = typeName.makeNullable();
     }
 
@@ -791,37 +932,57 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     List<String> allEnumListNames,
     Map<String, String> basicTypesMap,
     List<String> requiredProperties,
-    Map<String, SwaggerSchema> allClasses,
-  ) {
+    Map<String, SwaggerSchema> allClasses, {
+    Set<String>? allEnumNamesSet,
+    bool forceNullable = false,
+  }) {
     final parameterName = prop.ref.split('/').last;
+    final validatedParamName = getValidatedClassName(parameterName);
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
     String typeName;
-    final refSchema = allClasses[getValidatedClassName(parameterName)];
-    if (kBasicSwaggerTypes.contains(refSchema?.type) &&
-        allClasses[getValidatedClassName(parameterName)]?.isEnum != true) {
-      if (refSchema?.format == kDateTimeFormat) {
+    final refSchema =
+        allClasses[validatedParamName] ?? allClasses[parameterName];
+    if (refSchema != null &&
+        kBasicSwaggerTypesSet.contains(refSchema.type) &&
+        !refSchema.isEnum) {
+      if (refSchema.format == kDateTimeFormat || refSchema.format == 'date') {
         typeName = 'DateTime';
       } else {
-        typeName = kBasicTypesMap[refSchema?.type]!;
+        typeName =
+            kBasicTypesMap[refSchema.type] ??
+            _mapBasicTypeToDartType(refSchema.type, refSchema.format, options);
       }
     } else if (basicTypesMap.containsKey(parameterName)) {
       typeName = basicTypesMap[parameterName]!;
     } else {
-      typeName = getValidatedClassName(getParameterTypeName(
-          className, propertyName, prop, options.modelPostfix, parameterName));
+      typeName = getValidatedClassName(
+        getParameterTypeName(
+          className,
+          propertyName,
+          prop,
+          options.modelPostfix,
+          parameterName,
+        ),
+      );
 
       typeName = getValidatedClassName(typeName);
     }
 
-    if (allEnumNames.contains(typeName)) {
+    if (enumNamesSet.contains(typeName)) {
       typeName = 'enums.$typeName';
     } else if (!basicTypesMap.containsKey(parameterName) &&
-        !allEnumListNames.contains(typeName)) {
+        !allEnumListNames.contains(typeName) &&
+        !(refSchema != null &&
+            kBasicSwaggerTypesSet.contains(refSchema.type) &&
+            !refSchema.isEnum)) {
       typeName += options.modelPostfix;
     }
 
-    final isPropertyNullable = prop.shouldBeNullable ||
-        options.nullableModels.contains(className) ||
+    final isPropertyNullable =
+        forceNullable ||
+        prop.shouldBeNullable ||
+        nullableModelsSet.contains(className) ||
         refSchema?.shouldBeNullable == true ||
         !requiredProperties.contains(propertyKey);
 
@@ -845,24 +1006,15 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     final jsonKeyContent =
         "@JsonKey(name: '${_validatePropertyKey(propertyKey)}'$includeIfNullString${unknownEnumValue.jsonKey})\n";
 
-    final deprecatedContent =
-        refSchema?.deprecated == true ? kDeprecatedAnnotation : '';
+    final deprecatedContent = refSchema?.deprecated == true
+        ? kDeprecatedAnnotation
+        : '';
 
-    if (prop.shouldBeNullable ||
-        options.nullableModels.contains(className) ||
-        !requiredProperties.contains(propertyKey)) {
+    if (isPropertyNullable) {
       typeName = typeName.makeNullable();
     }
 
-    final propertySchema = allClasses[prop.ref.getUnformattedRef()];
-
-    if (propertySchema?.shouldBeNullable == true ||
-        isPropertyNullable ||
-        options.nullableModels.contains(className)) {
-      typeName = typeName.makeNullable();
-    }
-
-    if (options.classesWithNullabeLists.contains(className) &&
+    if (hasNullableList(className) &&
         typeName.startsWith('List<') &&
         !typeName.endsWith('?')) {
       typeName += '?';
@@ -880,34 +1032,43 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     required SwaggerSchema prop,
     required List<String> requiredProperties,
     required bool isDeprecated,
+    Set<String>? allEnumNamesSet,
+    bool forceNullable = false,
   }) {
-    final enumName = getValidatedClassName(generateEnumName(className, key));
+    final enumName = getValidatedClassName(
+      generateEnumName(getValidatedClassName(className), propertyKey),
+    );
 
     allEnumNames.add(enumName);
+    allEnumNamesSet?.add(enumName);
+
+    final isPropNullable =
+        forceNullable ||
+        isNullable(className, requiredProperties, propertyKey, prop);
 
     final unknownEnumValue = generateEnumValue(
       allEnumNames: allEnumNames,
       allEnumListNames: allEnumListNames,
       propertyName: key,
-      typeName: enumName,
+      typeName: 'enums.$enumName',
       defaultValue: prop.defaultValue,
       isList: false,
-      isNullable: isNullable(className, requiredProperties, propertyKey, prop),
+      isNullable: isPropNullable,
+      className: className,
     );
 
     final includeIfNullString = generateIncludeIfNullString();
 
-    var enumPropertyName = className.capitalize + key.capitalize;
+    var enumPropertyType = 'enums.$enumName';
 
-    if ((prop.shouldBeNullable || options.nullableModels.contains(className)) &&
-        !requiredProperties.contains(propertyKey)) {
-      enumPropertyName = enumPropertyName.makeNullable();
+    if (isPropNullable) {
+      enumPropertyType = enumPropertyType.makeNullable();
     }
 
     return '''
-  @JsonKey(${unknownEnumValue.jsonKey.substring(2)}$includeIfNullString)
+  @JsonKey(name: '${_validatePropertyKey(propertyKey)}'$includeIfNullString${unknownEnumValue.jsonKey})
   ${isDeprecated ? kDeprecatedAnnotation : ''}
-  final $enumPropertyName ${generateFieldName(key)};
+  final $enumPropertyType $key;
 
   ${unknownEnumValue.fromJson}''';
   }
@@ -920,11 +1081,13 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     required String propertyName,
     required String className,
     required Map<String, SwaggerSchema> allClasses,
+    Set<String>? allEnumNamesSet,
   }) {
     if (className.endsWith('\$Item')) {
       return kObject.pascalCase;
     }
 
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
     final items = prop.items;
 
     var typeName = '';
@@ -932,7 +1095,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       typeName = getValidatedClassName(items.originalRef);
 
       if (typeName.isNotEmpty &&
-          !kBasicTypes.contains(typeName.toLowerCase())) {
+          !kBasicTypesSet.contains(typeName.toLowerCase())) {
         typeName += options.modelPostfix;
       }
 
@@ -941,7 +1104,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           typeName = items.ref.split('/').last;
 
           if (!allEnumListNames.contains(typeName) &&
-              !allEnumNames.contains(typeName) &&
+              !enumNamesSet.contains(typeName) &&
               !basicTypesMap.containsKey(typeName)) {
             typeName += options.modelPostfix;
           }
@@ -952,8 +1115,8 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
         } else if (typeName.isNotEmpty && typeName != kDynamic) {
           typeName = typeName.pascalCase;
         }
-      } else if (!allEnumNames.contains(typeName) &&
-          !kBasicTypes.contains(typeName.toLowerCase())) {
+      } else if (!enumNamesSet.contains(typeName) &&
+          !kBasicTypesSet.contains(typeName.toLowerCase())) {
         typeName = kBasicTypesMap[typeName] ?? typeName + options.modelPostfix;
       }
 
@@ -966,6 +1129,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           return _generateListPropertyTypeName(
             allEnumListNames: allEnumListNames,
             allEnumNames: allEnumNames,
+            allEnumNamesSet: enumNamesSet,
             basicTypesMap: basicTypesMap,
             className: className,
             allClasses: allClasses,
@@ -975,23 +1139,25 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
         }
       }
 
-      if (allEnumNames.contains(typeName)) {
+      if (enumNamesSet.contains(typeName)) {
         typeName = 'enums.$typeName';
       }
     }
 
     if (typeName.isEmpty) {
-      typeName = getParameterTypeName(
-        className,
-        propertyName,
-        items,
-        options.modelPostfix,
-        null,
-      );
-    }
-
-    if (items?.properties.isNotEmpty == true) {
-      typeName += '\$Item';
+      if (items != null && items.properties.isNotEmpty) {
+        typeName = getValidatedClassName(
+          '${getValidatedClassName(className)}\$${getValidatedClassName(propertyName)}\$Item${options.modelPostfix}',
+        );
+      } else {
+        typeName = getParameterTypeName(
+          className,
+          propertyName,
+          items,
+          options.modelPostfix,
+          null,
+        );
+      }
     }
 
     return typeName;
@@ -1009,6 +1175,8 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     required List<String> requiredProperties,
     required Map<String, SwaggerSchema> allClasses,
     required bool isDeprecated,
+    Set<String>? allEnumNamesSet,
+    bool forceNullable = false,
   }) {
     final jsonConverterAnnotation = prop.items == null
         ? ''
@@ -1016,6 +1184,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     final typeName = _generateListPropertyTypeName(
       allEnumListNames: allEnumListNames,
       allEnumNames: allEnumNames,
+      allEnumNamesSet: allEnumNamesSet,
       basicTypesMap: basicTypesMap,
       className: className,
       allClasses: allClasses,
@@ -1039,8 +1208,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
 
     String jsonKeyContent;
     if (unknownEnumValue.jsonKey.isEmpty) {
-      if (options.classesWithNullabeLists
-          .any((element) => RegExp(element).hasMatch(className))) {
+      if (hasNullableList(className)) {
         jsonKeyContent =
             "@JsonKey(name: '$validatedPropertyKey'$includeIfNullString)\n";
       } else {
@@ -1056,13 +1224,111 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
 
     var listPropertyName = 'List<$typeName>';
 
-    if (prop.shouldBeNullable ||
-        options.nullableModels.contains(className) ||
+    if (forceNullable ||
+        prop.shouldBeNullable ||
+        nullableModelsSet.contains(className) ||
         !requiredProperties.contains(propertyKey)) {
       listPropertyName = listPropertyName.makeNullable();
     }
 
-    return '$jsonConverterAnnotation$jsonKeyContent$deprecatedContent final $listPropertyName ${generateFieldName(propertyName)};${unknownEnumValue.fromJson}';
+    return '$jsonConverterAnnotation$jsonKeyContent$deprecatedContent final $listPropertyName $propertyName;${unknownEnumValue.fromJson}';
+  }
+
+  String _resolveAdditionalPropertiesMapType(
+    SwaggerSchema? valueSchema,
+    Set<String> allEnumNamesSet,
+    Map<String, String> basicTypesMap,
+    Map<String, SwaggerSchema> allClasses,
+  ) {
+    if (valueSchema == null) {
+      return kMapStringDynamic;
+    }
+
+    final unwrapped = valueSchema.unwrappedNullableUnion ?? valueSchema;
+    final isValNullable =
+        valueSchema.shouldBeNullable || unwrapped.shouldBeNullable;
+
+    String? valueType;
+    if (unwrapped.hasRef) {
+      final rawRef = unwrapped.ref.getUnformattedRef();
+      final validatedRef = getValidatedClassName(rawRef);
+      if (basicTypesMap.containsKey(rawRef)) {
+        valueType = basicTypesMap[rawRef];
+      } else if (allEnumNamesSet.contains(validatedRef)) {
+        valueType = 'enums.$validatedRef';
+      } else {
+        final refSchema = allClasses[validatedRef] ?? allClasses[rawRef];
+        if (refSchema != null &&
+            kBasicSwaggerTypesSet.contains(refSchema.type) &&
+            !refSchema.isEnum) {
+          valueType = _mapBasicTypeToDartType(
+            refSchema.type,
+            refSchema.format,
+            options,
+          );
+        } else {
+          valueType = '$validatedRef${options.modelPostfix}';
+        }
+      }
+    } else if (unwrapped.type == kArray && unwrapped.items != null) {
+      final itemType = _resolveAdditionalPropertiesItemType(
+        unwrapped.items!,
+        allEnumNamesSet,
+        basicTypesMap,
+        allClasses,
+      );
+      if (itemType != null) {
+        valueType = 'List<$itemType>';
+      }
+    } else if (unwrapped.type.isNotEmpty &&
+        kBasicSwaggerTypesSet.contains(unwrapped.type.toLowerCase()) &&
+        unwrapped.type.toLowerCase() != kObject &&
+        !unwrapped.isEnum) {
+      valueType = _mapBasicTypeToDartType(
+        unwrapped.type,
+        unwrapped.format,
+        options,
+      );
+    }
+
+    if (valueType == null || valueType.isEmpty) {
+      return kMapStringDynamic;
+    }
+
+    if (isValNullable) {
+      valueType = valueType.makeNullable();
+    }
+    return 'Map<String, $valueType>';
+  }
+
+  String? _resolveAdditionalPropertiesItemType(
+    SwaggerSchema itemSchema,
+    Set<String> allEnumNamesSet,
+    Map<String, String> basicTypesMap,
+    Map<String, SwaggerSchema> allClasses,
+  ) {
+    if (itemSchema.hasRef) {
+      final rawRef = itemSchema.ref.getUnformattedRef();
+      final validatedRef = getValidatedClassName(rawRef);
+      if (basicTypesMap.containsKey(rawRef)) {
+        return basicTypesMap[rawRef];
+      }
+      if (allEnumNamesSet.contains(validatedRef)) {
+        return 'enums.$validatedRef';
+      }
+      return '$validatedRef${options.modelPostfix}';
+    }
+    if (itemSchema.type.isNotEmpty &&
+        kBasicSwaggerTypesSet.contains(itemSchema.type.toLowerCase()) &&
+        itemSchema.type.toLowerCase() != kObject) {
+      final mapped = _mapBasicTypeToDartType(
+        itemSchema.type,
+        itemSchema.format,
+        options,
+      );
+      return mapped.isEmpty ? null : mapped;
+    }
+    return null;
   }
 
   String generateGeneralPropertyContent({
@@ -1075,10 +1341,16 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     required List<String> allEnumListNames,
     required List<String> requiredProperties,
     required bool isDeprecated,
+    Set<String>? allEnumNamesSet,
+    Map<String, String> basicTypesMap = const {},
+    Map<String, SwaggerSchema> allClasses = const {},
+    bool forceNullable = false,
   }) {
     final includeIfNullString = generateIncludeIfNullString();
-    final jsonConverterAnnotation =
-        generatePropertyJsonConverterAnnotation(prop);
+    final jsonConverterAnnotation = generatePropertyJsonConverterAnnotation(
+      prop,
+    );
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
     var jsonKeyContent =
         "@JsonKey(name: '${_validatePropertyKey(propertyKey)}'$includeIfNullString";
@@ -1088,7 +1360,12 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     var typeName = '';
 
     if (prop.hasAdditionalProperties && prop.type == 'object') {
-      typeName = kMapStringDynamic;
+      typeName = _resolveAdditionalPropertiesMapType(
+        prop.additionalPropertiesSchema,
+        enumNamesSet,
+        basicTypesMap,
+        allClasses,
+      );
     } else if (prop.hasRef) {
       typeName = prop.ref.split('/').last.pascalCase + options.modelPostfix;
     } else {
@@ -1101,9 +1378,13 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       );
     }
 
-    if (allEnumNames.contains(typeName)) {
+    if (enumNamesSet.contains(typeName)) {
       typeName = 'enums.$typeName';
     }
+
+    final isPropNullable =
+        forceNullable ||
+        isNullable(className, requiredProperties, propertyKey, prop);
 
     final unknownEnumValue = generateEnumValue(
       allEnumNames: allEnumNames,
@@ -1112,7 +1393,7 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       typeName: typeName,
       defaultValue: prop.defaultValue,
       isList: false,
-      isNullable: isNullable(className, requiredProperties, propertyKey, prop),
+      isNullable: isPropNullable,
       className: className,
     );
 
@@ -1124,19 +1405,19 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     if ((prop.type == 'bool' || prop.type == 'boolean') &&
         prop.defaultValue != null) {
       jsonKeyContent += ', defaultValue: ${prop.defaultValue})\n';
-    } else if (defaultValues
-        .any((DefaultValueMap element) => element.typeName == typeName)) {
+    } else if (defaultValues.any(
+      (DefaultValueMap element) => element.typeName == typeName,
+    )) {
       final defaultValue = defaultValues.firstWhere(
-          (DefaultValueMap element) => element.typeName == typeName);
+        (DefaultValueMap element) => element.typeName == typeName,
+      );
       jsonKeyContent +=
           ', defaultValue: ${generateDefaultValueFromMap(defaultValue)})\n';
     } else {
       jsonKeyContent += ')\n';
     }
 
-    if (prop.shouldBeNullable ||
-        options.nullableModels.contains(className) ||
-        !requiredProperties.contains(propertyKey)) {
+    if (isPropNullable) {
       typeName = typeName.makeNullable();
     }
 
@@ -1155,8 +1436,25 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     Map<String, String> basicTypesMap,
     List<String> requiredProperties,
     Map<String, SwaggerSchema> allClasses,
-    bool isDeprecated,
-  ) {
+    bool isDeprecated, {
+    Set<String>? allEnumNamesSet,
+    bool forceNullable = false,
+  }) {
+    if (prop.isEnum && prop.type != 'array') {
+      return generateEnumPropertyContent(
+        key: propertyName,
+        className: className,
+        propertyKey: propertyKey,
+        allEnumNames: allEnumsNames,
+        allEnumListNames: allEnumListNames,
+        prop: prop,
+        requiredProperties: requiredProperties,
+        isDeprecated: isDeprecated,
+        allEnumNamesSet: allEnumNamesSet,
+        forceNullable: forceNullable,
+      );
+    }
+
     switch (prop.type) {
       case 'array':
         return generateListPropertyContent(
@@ -1171,6 +1469,8 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           requiredProperties: requiredProperties,
           allClasses: allClasses,
           isDeprecated: isDeprecated,
+          allEnumNamesSet: allEnumNamesSet,
+          forceNullable: forceNullable,
         );
       case 'enum':
         return generateEnumPropertyContent(
@@ -1182,6 +1482,8 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           prop: prop,
           requiredProperties: requiredProperties,
           isDeprecated: isDeprecated,
+          allEnumNamesSet: allEnumNamesSet,
+          forceNullable: forceNullable,
         );
       default:
         return generateGeneralPropertyContent(
@@ -1194,6 +1496,10 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           allEnumListNames: allEnumListNames,
           requiredProperties: requiredProperties,
           isDeprecated: isDeprecated,
+          allEnumNamesSet: allEnumNamesSet,
+          basicTypesMap: basicTypesMap,
+          allClasses: allClasses,
+          forceNullable: forceNullable,
         );
     }
   }
@@ -1217,47 +1523,48 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     List<String> allEnumNames,
     List<String> allEnumListNames,
     List<String> requiredProperties,
-    Map<String, SwaggerSchema> allClasses,
-  ) {
+    Map<String, SwaggerSchema> allClasses, {
+    Map<String, String>? basicTypesMap,
+    Set<String>? allEnumNamesSet,
+  }) {
     if (propertiesMap.isEmpty) {
       return '';
     }
 
     final results = <String>[];
-    final propertyNames = <String>[];
-    final basicTypesMap = generateBasicTypesMapFromSchemas(root);
+    final propertyNames = <String>{};
+    final resolvedBasicTypes =
+        basicTypesMap ?? generateBasicTypesMapFromSchemas(root);
+    final enumNamesSet = allEnumNamesSet ?? allEnumNames.toSet();
 
-    for (var i = 0; i < propertiesMap.keys.length; i++) {
-      var propertyName = propertiesMap.keys.elementAt(i);
+    for (final entry in propertiesMap.entries) {
+      final propertyKey = entry.key;
+      final rawProp = entry.value;
+      final unwrapped = rawProp.unwrappedNullableUnion;
+      final prop = unwrapped ?? rawProp;
+      final forceNullable = unwrapped != null || rawProp.shouldBeNullable;
 
-      final prop = propertiesMap[propertyName]!;
+      final propertyName = _resolveFieldName(propertyKey, propertyNames);
 
-      final propertyKey = propertyName;
-
-      propertyName = getValidatedParameterName(propertyName).asParameterName();
-
-      if (propertyName.isEmpty) {
-        propertyName = '\$';
-      }
-
-      propertyName = getParameterName(propertyName, propertyNames);
-
-      propertyNames.add(propertyName);
-      if (prop.type.isNotEmpty) {
-        results.add(generatePropertyContentByType(
-          prop,
-          propertyName,
-          propertyKey,
-          className,
-          defaultValues,
-          classesWithNullableLists,
-          allEnumNames,
-          allEnumListNames,
-          basicTypesMap,
-          requiredProperties,
-          allClasses,
-          prop.deprecated,
-        ));
+      if (prop.type.isNotEmpty || prop.isEnum) {
+        results.add(
+          generatePropertyContentByType(
+            prop,
+            propertyName,
+            propertyKey,
+            className,
+            defaultValues,
+            classesWithNullableLists,
+            allEnumNames,
+            allEnumListNames,
+            resolvedBasicTypes,
+            requiredProperties,
+            allClasses,
+            rawProp.deprecated || prop.deprecated,
+            allEnumNamesSet: enumNamesSet,
+            forceNullable: forceNullable,
+          ),
+        );
       } else if (prop.allOf.isNotEmpty) {
         results.add(
           generatePropertyContentByAllOf(
@@ -1265,45 +1572,59 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
             allEnumListNames: allEnumListNames,
             className: className,
             allEnumNames: allEnumNames,
+            allEnumNamesSet: enumNamesSet,
             propertyKey: propertyKey,
             propertyName: propertyName,
-            basicTypesMap: basicTypesMap,
+            basicTypesMap: resolvedBasicTypes,
             requiredProperties: requiredProperties,
+            forceNullable: forceNullable,
           ),
         );
       } else if (prop.hasRef) {
-        results.add(generatePropertyContentByRef(
-          prop,
-          propertyName,
-          propertyKey,
-          className,
-          allEnumNames,
-          allEnumListNames,
-          basicTypesMap,
-          requiredProperties,
-          allClasses,
-        ));
+        results.add(
+          generatePropertyContentByRef(
+            prop,
+            propertyName,
+            propertyKey,
+            className,
+            allEnumNames,
+            allEnumListNames,
+            resolvedBasicTypes,
+            requiredProperties,
+            allClasses,
+            allEnumNamesSet: enumNamesSet,
+            forceNullable: forceNullable,
+          ),
+        );
       } else if (prop.schema != null) {
-        results.add(generatePropertyContentBySchema(
-          prop,
-          propertyName,
-          propertyKey,
-          className,
-          allEnumNames,
-          allEnumListNames,
-          basicTypesMap,
-          requiredProperties,
-        ));
+        results.add(
+          generatePropertyContentBySchema(
+            prop,
+            propertyName,
+            propertyKey,
+            className,
+            allEnumNames,
+            allEnumListNames,
+            resolvedBasicTypes,
+            requiredProperties,
+            allEnumNamesSet: enumNamesSet,
+            forceNullable: forceNullable,
+          ),
+        );
       } else {
-        results.add(generatePropertyContentByDefault(
-          prop: prop,
-          propertyName: propertyName,
-          propertyKey: propertyKey,
-          allEnumNames: allEnumNames,
-          allEnumListNames: allEnumListNames,
-          requiredProperties: requiredProperties,
-          isDeprecated: prop.deprecated,
-        ));
+        results.add(
+          generatePropertyContentByDefault(
+            prop: prop,
+            propertyName: propertyName,
+            propertyKey: propertyKey,
+            allEnumNames: allEnumNames,
+            allEnumListNames: allEnumListNames,
+            requiredProperties: requiredProperties,
+            isDeprecated: rawProp.deprecated || prop.deprecated,
+            className: className,
+            forceNullable: forceNullable,
+          ),
+        );
       }
     }
 
@@ -1314,23 +1635,19 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     final result = <String, String>{};
 
     final components = root.components;
-
     final definitions = root.definitions;
-
     final schemas = components?.schemas ?? {};
-
     final responses = components?.responses ?? {};
 
-    final allClasses = {
-      ...definitions,
-      ...responses,
-      ...schemas,
-    };
+    final allClasses = {...definitions, ...responses, ...schemas};
 
     allClasses.forEach((key, value) {
-      if (kBasicTypes.contains(value.type.toLowerCase()) && !value.isEnum) {
-        result.addAll(
-            {key: _mapBasicTypeToDartType(value.type, value.format, options)});
+      if (kBasicTypesSet.contains(value.type.toLowerCase()) && !value.isEnum) {
+        result[key] = _mapBasicTypeToDartType(
+          value.type,
+          value.format,
+          options,
+        );
       }
 
       if (value.type == kArray && value.items != null) {
@@ -1342,9 +1659,12 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           var typeName = ref.getUnformattedRef();
           final schema = allClasses[typeName];
 
-          if (kBasicTypes.contains(schema?.type)) {
-            typeName =
-                _mapBasicTypeToDartType(schema!.type, value.format, options);
+          if (schema != null && kBasicTypesSet.contains(schema.type)) {
+            typeName = _mapBasicTypeToDartType(
+              schema.type,
+              schema.format,
+              options,
+            );
           } else {
             typeName = getValidatedClassName(typeName);
           }
@@ -1358,13 +1678,18 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
   }
 
   static String _mapBasicTypeToDartType(
-      String basicType, String format, GeneratorOptions options) {
+    String basicType,
+    String format,
+    GeneratorOptions options,
+  ) {
     switch (basicType.toLowerCase()) {
       case 'string':
         final scalar = options.scalars[format];
         if (scalar != null) {
           return scalar.type;
-        } else if (format == 'date-time' || format == 'datetime') {
+        } else if (format == 'date-time' ||
+            format == 'datetime' ||
+            format == 'date') {
           return kDateTimeType;
         } else {
           return 'String';
@@ -1396,18 +1721,14 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       return '';
     }
 
-    var results = '';
-    final propertyNames = <String>[];
+    final results = StringBuffer();
+    final propertyNames = <String>{};
 
     entityMap.forEach((key, value) {
-      var fieldName = generateFieldName(
-        getParameterName(
-            getValidatedParameterName(key).asParameterName(), propertyNames),
-      );
+      final fieldName = _resolveFieldName(key, propertyNames);
 
-      propertyNames.add(fieldName);
-
-      final isNullableProperty = options.nullableModels.contains(className) ||
+      final isNullableProperty =
+          nullableModelsSet.contains(className) ||
           value.shouldBeNullable ||
           !requiredProperties.contains(key);
 
@@ -1415,9 +1736,9 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
           !value.shouldBeNullable && requiredProperties.contains(key);
 
       if (isRequiredProperty || !isNullableProperty) {
-        results += '\t\t$kRequired this.$fieldName,\n';
+        results.write('\t\t$kRequired this.$fieldName,\n');
       } else {
-        results += '\t\tthis.$fieldName,\n';
+        results.write('\t\tthis.$fieldName,\n');
       }
     });
 
@@ -1433,8 +1754,10 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
     List<String> classesWithNullableLists,
     List<String> allEnumNames,
     List<String> allEnumListNames,
-    Map<String, SwaggerSchema> allClasses,
-  ) {
+    Map<String, SwaggerSchema> allClasses, {
+    Map<String, String>? basicTypesMap,
+    Set<String>? allEnumNamesSet,
+  }) {
     final properties = getModelProperties(schema, schemas, allClasses);
 
     final requiredProperties = _getRequired(schema, schemas);
@@ -1459,13 +1782,17 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       allEnumListNames,
       requiredProperties,
       allClasses,
+      basicTypesMap: basicTypesMap,
+      allEnumNamesSet: allEnumNamesSet,
     );
 
     final validatedClassName =
         '${getValidatedClassName(className)}${options.modelPostfix}';
 
-    final copyWithMethod =
-        generateCopyWithContent(generatedProperties, validatedClassName);
+    final copyWithMethod = generateCopyWithContent(
+      generatedProperties,
+      validatedClassName,
+    );
 
     final getHashContent = generateGetHashContent(
       generatedProperties,
@@ -1479,7 +1806,11 @@ static $returnType $fromJsonFunction($valueType? value) => $enumNameCamelCase$fr
       options,
     );
 
-    final toStringOverride = options.overrideToString
+    final hasToJson =
+        options.generateToJsonFor.isEmpty ||
+        options.generateToJsonFor.contains(validatedClassName);
+
+    final toStringOverride = options.overrideToString && hasToJson
         ? '''
 @override
 String toString() => jsonEncode(this);
@@ -1492,7 +1823,8 @@ String toString() => jsonEncode(this);
 
     final createToJson = generateCreateToJson(schema, validatedClassName);
 
-    final generatedClass = '''
+    final generatedClass =
+        '''
 @JsonSerializable(explicitToJson: true $createToJson)
 class $validatedClassName{
 \tconst $validatedClassName($generatedConstructorProperties);\n
@@ -1539,20 +1871,28 @@ $copyWithMethod
   }
 
   List<String> _getRequired(
-      SwaggerSchema schema, Map<String, SwaggerSchema> schemas,
-      [int recursionCount = 5]) {
+    SwaggerSchema schema,
+    Map<String, SwaggerSchema> schemas, [
+    int recursionCount = 10,
+    Set<String>? visitedRefs,
+  ]) {
     final required = <String>{};
     if (recursionCount == 0) {
       return required.toList();
     }
-    for (var interface in _getInterfaces(schema)) {
+    final visited = visitedRefs ?? <String>{};
+    for (final interface in _getInterfaces(schema)) {
       if (interface.hasRef) {
-        final parentName = interface.ref.split('/').last.pascalCase;
-        final parentSchema = schemas[parentName];
-
-        required.addAll(parentSchema != null
-            ? _getRequired(parentSchema, schemas, recursionCount - 1)
-            : []);
+        final rawRef = interface.ref.getUnformattedRef();
+        if (visited.add(rawRef)) {
+          final parentSchema =
+              schemas[rawRef] ?? schemas[getValidatedClassName(rawRef)];
+          if (parentSchema != null) {
+            required.addAll(
+              _getRequired(parentSchema, schemas, recursionCount - 1, visited),
+            );
+          }
+        }
       }
       required.addAll(interface.required);
     }
@@ -1571,6 +1911,15 @@ $copyWithMethod
     return [];
   }
 
+  List<({String type, String name})> _extractGeneratedFields(
+    String generatedProperties,
+  ) {
+    return _generatedFieldRegex
+        .allMatches(generatedProperties)
+        .map((m) => (type: m.group(1)!.trim(), name: m.group(2)!))
+        .toList();
+  }
+
   String generateEqualsOverride(
     String generatedProperties,
     String validatedClassName,
@@ -1580,18 +1929,21 @@ $copyWithMethod
       return '';
     }
 
-    final splittedProperties = RegExp(
-      'final .+ (.+);',
-    ).allMatches(generatedProperties).map((e) => e.group(1)!);
+    final fields = _extractGeneratedFields(generatedProperties);
 
-    if (splittedProperties.isEmpty) {
+    if (fields.isEmpty) {
       return '';
     }
 
-    final checks = splittedProperties.map((e) => '''
-(identical(other.$e, $e) ||
-                const DeepCollectionEquality().equals(other.$e, $e))
-    ''').join(' && ');
+    final checks = fields
+        .map(
+          (f) =>
+              '''
+(identical(other.${f.name}, ${f.name}) ||
+                const DeepCollectionEquality().equals(other.${f.name}, ${f.name}))
+    ''',
+        )
+        .join(' && ');
 
     return '''
 @override
@@ -1604,49 +1956,45 @@ $copyWithMethod
   }
 
   String generateCopyWithContent(
-      String generatedProperties, String validatedClassName) {
-    final splittedCopyWithProperties = RegExp(
-      'final (.+) (.+);',
-    ).allMatches(generatedProperties).map((e) {
-      var type = e.group(1)!;
-      if (!type.endsWith('?') && type != kDynamic) {
-        type += '?';
-      }
-      return '$type ${e.group(2)!}';
-    });
+    String generatedProperties,
+    String validatedClassName,
+  ) {
+    final fields = _extractGeneratedFields(generatedProperties);
 
-    final splittedCopyWithWrappedProperties = RegExp(
-      'final (.+) (.+);',
-    ).allMatches(generatedProperties).map((e) {
-      return 'Wrapped<${e.group(1)!}>? ${e.group(2)!}';
-    });
-
-    if (splittedCopyWithProperties.isEmpty) {
+    if (fields.isEmpty) {
       return '';
     }
 
-    final spittedCopyWithPropertiesJoined =
-        splittedCopyWithProperties.join(', ');
+    final copyWithParams = fields
+        .map((f) {
+          var type = f.type;
+          if (!type.endsWith('?') && type != kDynamic) {
+            type += '?';
+          }
+          return '$type ${f.name}';
+        })
+        .join(', ');
 
-    final spittedCopyWithWrappedPropertiesJoined =
-        splittedCopyWithWrappedProperties.join(', ');
+    final copyWithWrappedParams = fields
+        .map((f) => 'Wrapped<${f.type}>? ${f.name}')
+        .join(', ');
 
-    final splittedCopyWithPropertiesNamesContent = splittedCopyWithProperties
-        .map((e) => e.substring(e.indexOf(' ') + 1))
-        .map((e) => '$e: $e ?? this.$e')
+    final copyWithBody = fields
+        .map((f) => '${f.name}: ${f.name} ?? this.${f.name}')
         .join(',\n');
 
-    final splittedCopyWithWrappedPropertiesNamesContent =
-        splittedCopyWithWrappedProperties
-            .map((e) => e.substring(e.indexOf(' ') + 1))
-            .map((e) => '$e: ($e != null ? $e.value : this.$e)')
-            .join(',\n');
+    final copyWithWrappedBody = fields
+        .map(
+          (f) =>
+              '${f.name}: (${f.name} != null ? ${f.name}.value : this.${f.name})',
+        )
+        .join(',\n');
 
     final copyWith =
-        '$validatedClassName copyWith({$spittedCopyWithPropertiesJoined}) { return $validatedClassName($splittedCopyWithPropertiesNamesContent); }';
+        '$validatedClassName copyWith({$copyWithParams}) { return $validatedClassName($copyWithBody); }';
 
     final copyWithWrapped =
-        '$validatedClassName copyWithWrapped({$spittedCopyWithWrappedPropertiesJoined}) { return $validatedClassName($splittedCopyWithWrappedPropertiesNamesContent); }';
+        '$validatedClassName copyWithWrapped({$copyWithWrappedParams}) { return $validatedClassName($copyWithWrappedBody); }';
 
     return 'extension \$${validatedClassName}Extension on $validatedClassName { $copyWith $copyWithWrapped}';
   }
@@ -1660,21 +2008,64 @@ $copyWithMethod
       return '';
     }
 
-    final propertiesHash = RegExp(
-      'final .+ (.+);',
-    )
-        .allMatches(generatedProperties)
-        .map((e) => e.group(1)!)
-        .map((e) => 'const DeepCollectionEquality().hash($e)');
+    final fields = _extractGeneratedFields(generatedProperties);
+    final propertiesHash = fields.map(
+      (f) => 'const DeepCollectionEquality().hash(${f.name})',
+    );
 
-    final allHashComponents =
-        [...propertiesHash, 'runtimeType.hashCode'].join(' ^\n');
+    final allHashComponents = [
+      ...propertiesHash,
+      'runtimeType.hashCode',
+    ].join(' ^\n');
 
     return '''
 @override
 int get hashCode =>
 $allHashComponents;
 ''';
+  }
+
+  Map<String, SwaggerSchema> _collectAllOfProperties(
+    SwaggerSchema schema,
+    Map<String, SwaggerSchema> schemas,
+    Map<String, SwaggerSchema> allClasses,
+    Set<String> visitedRefs,
+  ) {
+    final result = <String, SwaggerSchema>{};
+
+    for (final entry in schema.allOf) {
+      if (entry.hasRef) {
+        final rawRef = entry.ref.getUnformattedRef();
+        if (visitedRefs.add(rawRef)) {
+          final validatedRef = getValidatedClassName(rawRef);
+          final target =
+              allClasses[rawRef] ??
+              allClasses[validatedRef] ??
+              schemas[rawRef] ??
+              schemas[validatedRef];
+          if (target != null) {
+            if (target.allOf.isNotEmpty) {
+              result.addAll(
+                _collectAllOfProperties(
+                  target,
+                  schemas,
+                  allClasses,
+                  visitedRefs,
+                ),
+              );
+            } else {
+              result.addAll(target.properties);
+            }
+          }
+        }
+      }
+      if (entry.properties.isNotEmpty) {
+        result.addAll(entry.properties);
+      }
+    }
+
+    result.addAll(schema.properties);
+    return result;
   }
 
   Map<String, SwaggerSchema> getModelProperties(
@@ -1686,69 +2077,7 @@ $allHashComponents;
       return schema.properties;
     }
 
-    final allOf = schema.allOf;
-
-    final newModelMap = allOf.firstWhereOrNull((m) => m.properties.isNotEmpty);
-
-    final currentProperties =
-        Map<String, SwaggerSchema>.from(schema.properties);
-
-    currentProperties.addAll(newModelMap?.properties ?? {});
-
-    final refs = allOf.where((element) => element.ref.isNotEmpty).toList();
-    for (var allOf in refs) {
-      final allOfSchema = allClasses[allOf.ref.getUnformattedRef()];
-
-      if (allOfSchema != null) {
-        final properties = Map<String, SwaggerSchema>.from(allOfSchema.properties);
-        for (final nestedAllOf in allOfSchema.allOf) {
-          properties.addAll(nestedAllOf.properties);
-        }
-        currentProperties.addAll(properties);
-      }
-    }
-
-    if (currentProperties.isEmpty) {
-      return {};
-    }
-
-    final allOfRef = allOf.firstWhereOrNull((m) => m.hasRef);
-
-    if (allOfRef != null) {
-      final refString = allOfRef.ref;
-      final schema = schemas[refString.getUnformattedRef()];
-
-      if (schema != null) {
-        if (schema.allOf.isNotEmpty) {
-          final refs =
-              allOf.where((element) => element.ref.isNotEmpty).toList();
-
-          for (var allOf in refs) {
-            final allOfSchema = allClasses[allOf.ref.getUnformattedRef()];
-
-            if (allOfSchema != null) {
-              currentProperties.addAll(Map.from(allOfSchema.properties));
-              for (final allOf in allOfSchema.allOf) {
-                currentProperties.addAll(allOf.properties);
-
-                if (allOf.ref.isNotEmpty) {
-                  final oneMoreModel =
-                      allClasses[allOf.ref.getUnformattedRef()];
-                  currentProperties.addAll(oneMoreModel?.properties ?? {});
-                }
-              }
-            }
-
-            currentProperties.addAll(allOfSchema?.properties ?? {});
-          }
-        }
-        final moreProperties = schema.properties;
-
-        currentProperties.addAll(moreProperties);
-      }
-    }
-
-    return currentProperties;
+    return _collectAllOfProperties(schema, schemas, allClasses, <String>{});
   }
 
   Map<String, SwaggerSchema> getRequestBodiesFromRequests(SwaggerRoot root) {
@@ -1761,7 +2090,7 @@ $allHashComponents;
 
     paths.forEach((pathKey, path) {
       path.requests.forEach((requestKey, request) {
-        if (!supportedRequestTypes.contains(requestKey)) {
+        if (!supportedRequestTypesSet.contains(requestKey.toLowerCase())) {
           return;
         }
 
@@ -1786,10 +2115,7 @@ $allHashComponents;
 }
 
 class JsonEnumValue {
-  JsonEnumValue({
-    required this.jsonKey,
-    required this.fromJson,
-  });
+  JsonEnumValue({required this.jsonKey, required this.fromJson});
 
   final String jsonKey;
   final String fromJson;

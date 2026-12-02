@@ -18,7 +18,8 @@ extension YamlMapConverter on YamlMap {
   Map<String, dynamic> toMap() {
     var map = <String, dynamic>{};
     nodes.forEach((k, v) {
-      map[(k as YamlScalar).value.toString()] = _convertNode(v.value);
+      final key = k is YamlScalar ? k.value.toString() : k.toString();
+      map[key] = _convertNode(v.value);
     });
     return map;
   }

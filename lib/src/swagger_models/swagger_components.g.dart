@@ -8,14 +8,7 @@ part of 'swagger_components.dart';
 
 SwaggerComponents _$SwaggerComponentsFromJson(Map<String, dynamic> json) =>
     SwaggerComponents(
-      parameters:
-          (json['parameters'] as Map<String, dynamic>?)?.map(
-            (k, e) => MapEntry(
-              k,
-              SwaggerRequestParameter.fromJson(e as Map<String, dynamic>),
-            ),
-          ) ??
-          {},
+      parameters: _mapParameters(json['parameters'] as Map<String, dynamic>?),
       schemas:
           (json['schemas'] as Map<String, dynamic>?)?.map(
             (k, e) =>

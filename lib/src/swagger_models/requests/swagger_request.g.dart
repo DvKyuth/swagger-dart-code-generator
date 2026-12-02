@@ -57,15 +57,21 @@ Map<String, dynamic> _$SwaggerRequestToJson(SwaggerRequest instance) =>
 RequestBody _$RequestBodyFromJson(Map<String, dynamic> json) => RequestBody(
   content: _contentFromJson(json['content'] as Map<String, dynamic>?),
   ref: json[r'$ref'] as String? ?? '',
+  isRequired: json['required'] as bool?,
 );
 
 Map<String, dynamic> _$RequestBodyToJson(RequestBody instance) =>
-    <String, dynamic>{'content': instance.content, r'$ref': instance.ref};
+    <String, dynamic>{
+      'content': instance.content,
+      r'$ref': instance.ref,
+      'required': instance.isRequired,
+    };
 
 RequestContent _$RequestContentFromJson(Map<String, dynamic> json) =>
     RequestContent(
       isMultipart: json['isMultipart'] as bool?,
       isUrlencoded: json['isUrlencoded'] as bool?,
+      isBinary: json['isBinary'] as bool?,
       schema: json['schema'] == null
           ? null
           : SwaggerSchema.fromJson(json['schema'] as Map<String, dynamic>),
@@ -76,4 +82,5 @@ Map<String, dynamic> _$RequestContentToJson(RequestContent instance) =>
       'schema': instance.schema,
       'isMultipart': instance.isMultipart,
       'isUrlencoded': instance.isUrlencoded,
+      'isBinary': instance.isBinary,
     };

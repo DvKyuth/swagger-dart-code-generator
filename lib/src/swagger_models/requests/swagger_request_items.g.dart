@@ -9,9 +9,7 @@ part of 'swagger_request_items.dart';
 SwaggerRequestItems _$SwaggerRequestItemsFromJson(Map<String, dynamic> json) =>
     SwaggerRequestItems(
       type: json['type'] as String? ?? '',
-      enumValues:
-          (json['enum'] as List<dynamic>?)?.map((e) => e as String).toList() ??
-          [],
+      enumValues: _enumValuesFromJson(json['enum'] as List?),
       ref: json[r'$ref'] as String? ?? '',
     );
 

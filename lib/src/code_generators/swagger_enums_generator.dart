@@ -1,4 +1,3 @@
-import 'package:collection/collection.dart';
 import 'package:recase/recase.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/constants.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
@@ -33,9 +32,10 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
     required SwaggerRoot root,
     required String fileName,
   }) {
-    final requestBodies = root.components?.requestBodies ?? {};
-    requestBodies.addAll(
-        SwaggerModelsGeneratorV2(options).getRequestBodiesFromRequests(root));
+    final requestBodies = <String, SwaggerSchema>{
+      ...?root.components?.requestBodies,
+      ...SwaggerModelsGeneratorV2(options).getRequestBodiesFromRequests(root),
+    };
 
     final formattedRequestBodies = <String, SwaggerSchema>{};
     requestBodies.forEach((key, value) {
@@ -48,23 +48,28 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
       formattedResponses['$key\$Response'] = value;
     });
 
-    final definitions = root.components?.schemas ?? {};
-    definitions.addAll(root.definitions);
+    final definitions = <String, SwaggerSchema>{
+      ...?root.components?.schemas,
+      ...root.definitions,
+    };
 
     final enumsFromRequests = generateEnumsContentFromRequests(root, fileName);
-    final enumsFromResponses = generateEnumsFromSchemaMap(formattedResponses);
-    final enumsFromRequestBodies =
-        generateEnumsFromSchemaMap(formattedRequestBodies);
+    final enumsFromResponses = generateEnumsFromSchemaMap(
+      formattedResponses,
+      definitions,
+    );
+    final enumsFromRequestBodies = generateEnumsFromSchemaMap(
+      formattedRequestBodies,
+      definitions,
+    );
 
-    final enumsFromClasses = definitions.keys
-        .map((String className) {
-          final result = generateEnumsFromClasses(
-            getValidatedClassName(className.pascalCase),
-            definitions[className]!,
+    final enumsFromClasses = definitions.entries
+        .map((entry) {
+          return generateEnumsFromClasses(
+            getValidatedClassName(entry.key.pascalCase),
+            entry.value,
             definitions,
           );
-
-          return result;
         })
         .expand((w) => w)
         .toList();
@@ -97,23 +102,20 @@ ${allEnums.map((e) => e.toString()).join('\n')}
 ''';
   }
 
-  List<EnumModel> generateEnumsFromSchemaMap(Map<String, SwaggerSchema> map) {
+  List<EnumModel> generateEnumsFromSchemaMap(
+    Map<String, SwaggerSchema> map, [
+    Map<String, SwaggerSchema> schemas = const {},
+  ]) {
     if (map.isEmpty) {
       return [];
     }
 
-    return map.keys
-        .map<List<EnumModel>>((String className) {
-          final schema = map[className];
-
-          if (schema == null) {
-            return [];
-          }
-
+    return map.entries
+        .map<List<EnumModel>>((entry) {
           return generateEnumsFromClasses(
-            getValidatedClassName(className.pascalCase),
-            schema,
-            {},
+            getValidatedClassName(entry.key.pascalCase),
+            entry.value,
+            schemas,
           );
         })
         .expand((w) => w)
@@ -121,26 +123,37 @@ ${allEnums.map((e) => e.toString()).join('\n')}
   }
 
   List<EnumModel> generateEnumsContentFromRequests(
-      SwaggerRoot swaggerRoot, String fileName) {
+    SwaggerRoot swaggerRoot,
+    String fileName,
+  ) {
     final result = <EnumModel>[];
 
-    final definedParameters = <String, SwaggerRequestParameter>{};
-    definedParameters.addAll(swaggerRoot.parameters);
-    definedParameters.addAll(swaggerRoot.components?.parameters ?? {});
+    final definedParameters = <String, SwaggerRequestParameter>{
+      ...swaggerRoot.parameters,
+      ...?swaggerRoot.components?.parameters,
+    };
+
+    final schemasMap = <String, SwaggerSchema>{
+      ...?swaggerRoot.components?.schemas,
+      ...swaggerRoot.definitions,
+    };
 
     definedParameters.forEach((key, swaggerRequestParameter) {
-      final enumValues = swaggerRequestParameter.schema?.enumValues ??
+      final enumValues =
+          swaggerRequestParameter.schema?.enumValues ??
           swaggerRequestParameter.items?.enumValues ??
           swaggerRequestParameter.enumValues;
 
       final enumNames = swaggerRequestParameter.schema?.enumNames ?? [];
 
       final isInteger =
-          kIntegerTypes.contains(swaggerRequestParameter.schema?.type) ||
-              kIntegerTypes.contains(swaggerRequestParameter.items?.type);
+          kIntegerTypesSet.contains(swaggerRequestParameter.schema?.type) ||
+          kIntegerTypesSet.contains(swaggerRequestParameter.items?.type) ||
+          kIntegerTypesSet.contains(swaggerRequestParameter.type) ||
+          (swaggerRequestParameter.enumValuesObj.isNotEmpty &&
+              swaggerRequestParameter.enumValuesObj.first is int);
 
-      if (enumValues.isNotEmpty &&
-          swaggerRoot.components?.schemas.containsKey(key) != true) {
+      if (enumValues.isNotEmpty && !schemasMap.containsKey(key)) {
         final enumContent = EnumModel(
           name: getValidatedClassName(key),
           values: enumValues,
@@ -153,10 +166,17 @@ ${allEnums.map((e) => e.toString()).join('\n')}
     });
 
     swaggerRoot.paths.forEach((String path, SwaggerPath swaggerPath) {
-      swaggerPath.requests
-          .forEach((String requestType, SwaggerRequest swaggerRequest) {
+      if (!isPathIncluded(path)) {
+        return;
+      }
+
+      swaggerPath.requests.forEach((
+        String requestType,
+        SwaggerRequest swaggerRequest,
+      ) {
         final successResponses = SwaggerRequestsGenerator.getSucceedResponses(
-            responses: swaggerRequest.responses);
+          responses: swaggerRequest.responses,
+        );
 
         for (final successResponse in successResponses) {
           final successResponseSchema =
@@ -165,8 +185,8 @@ ${allEnums.map((e) => e.toString()).join('\n')}
           if (successResponseSchema != null) {
             final responseEnums = generateEnumsFromSchemaMap({
               '${path.pascalCase}${requestType.pascalCase}\$$kResponse':
-                  successResponseSchema
-            });
+                  successResponseSchema,
+            }, schemasMap);
             result.addAll(responseEnums);
           }
         }
@@ -180,20 +200,25 @@ ${allEnums.map((e) => e.toString()).join('\n')}
           return;
         }
 
-        for (var p = 0; p < parameters.length; p++) {
-          final swaggerRequestParameter = parameters[p];
+        for (final rawParameter in parameters) {
+          final swaggerRequestParameter = rawParameter.ref.isNotEmpty
+              ? (definedParameters[rawParameter.ref.getUnformattedRef()] ??
+                    rawParameter)
+              : rawParameter;
 
-          var name = generateRequestEnumName(
-              path, requestType, swaggerRequestParameter.name);
+          final name = generateRequestEnumName(
+            path,
+            requestType,
+            swaggerRequestParameter.name,
+          );
 
-          name = getValidatedClassName(name);
-
-          List<String> enumValues;
+          final List<String> enumValues;
 
           if (swaggerRequestParameter.enumValues.isNotEmpty) {
             enumValues = swaggerRequestParameter.enumValues;
           } else {
-            enumValues = swaggerRequestParameter.schema?.enumValues ??
+            enumValues =
+                swaggerRequestParameter.schema?.enumValues ??
                 swaggerRequestParameter.items?.enumValues ??
                 [];
           }
@@ -201,12 +226,15 @@ ${allEnums.map((e) => e.toString()).join('\n')}
           final enumNames = swaggerRequestParameter.schema?.enumNames ?? [];
 
           final isInteger =
-              kIntegerTypes.contains(swaggerRequestParameter.schema?.type) ||
-                  kIntegerTypes.contains(swaggerRequestParameter.items?.type);
+              kIntegerTypesSet.contains(swaggerRequestParameter.schema?.type) ||
+              kIntegerTypesSet.contains(swaggerRequestParameter.items?.type) ||
+              kIntegerTypesSet.contains(swaggerRequestParameter.type) ||
+              (swaggerRequestParameter.enumValuesObj.isNotEmpty &&
+                  swaggerRequestParameter.enumValuesObj.first is int);
 
           if (enumValues.isNotEmpty) {
             final enumContent = EnumModel(
-              name: getValidatedClassName(name),
+              name: name,
               values: enumValues,
               enumNames: enumNames,
               isInteger: isInteger,
@@ -222,58 +250,54 @@ ${allEnums.map((e) => e.toString()).join('\n')}
   }
 
   List<EnumModel> generateEnumsContentFromModelProperties(
-      Map<String, SwaggerSchema> map, String className) {
+    Map<String, SwaggerSchema> map,
+    String className,
+  ) {
     if (map.isEmpty) {
       return [];
     }
 
-    final gemeratedEnumsContent = map.keys
-        .map<List<EnumModel>>((String key) {
-          final enumValues = map[key];
+    final generatedEnumsContent = <EnumModel>[];
 
-          if (enumValues == null) {
-            return [];
-          }
+    for (final entry in map.entries) {
+      final key = entry.key;
+      final propSchema = entry.value.unwrappedNullableUnion ?? entry.value;
 
-          Map<String, SwaggerSchema> properties = {};
-          properties.addAll(enumValues.properties);
-          properties.addAll(enumValues.items?.properties ?? {});
+      final properties = <String, SwaggerSchema>{
+        ...propSchema.properties,
+        ...?propSchema.items?.properties,
+      };
 
-          final result = <EnumModel>[];
+      if (properties.isNotEmpty) {
+        final isListProperty = propSchema.items?.properties.isNotEmpty == true;
 
-          if (properties.isNotEmpty) {
-            final isListProperty =
-                enumValues.items?.properties.isNotEmpty == true;
+        generatedEnumsContent.addAll(
+          generateEnumsContentFromModelProperties(
+            properties,
+            '$className\$${key.pascalCase}${isListProperty ? '\$Item' : ''}',
+          ),
+        );
+      }
 
-            result.addAll(
-              generateEnumsContentFromModelProperties(
-                properties,
-                '$className\$${key.pascalCase}${isListProperty ? '\$Item' : ''}',
-              ),
-            );
-          }
+      if (propSchema.isEnum ||
+          propSchema.isListEnum ||
+          propSchema.type.isNotEmpty) {
+        final enumModel = generateEnumContentIfPossible(
+          propSchema,
+          generateEnumName(className, key),
+        );
 
-          if (enumValues.type.isNotEmpty) {
-            final enumModel = generateEnumContentIfPossible(
-              enumValues,
-              generateEnumName(className, key),
-            );
+        if (enumModel != null) {
+          generatedEnumsContent.add(enumModel);
+        }
+      }
+    }
 
-            if (enumModel != null) {
-              result.add(enumModel);
-            }
-          }
-
-          return result;
-        })
-        .expand((w) => w)
-        .toList();
-
-    return gemeratedEnumsContent;
+    return generatedEnumsContent;
   }
 
   bool isIntegerEnum(SwaggerSchema map) {
-    if (kIntegerTypes.contains(map.type)) {
+    if (kIntegerTypesSet.contains(map.type)) {
       return true;
     }
 
@@ -283,27 +307,55 @@ ${allEnums.map((e) => e.toString()).join('\n')}
   }
 
   EnumModel? generateEnumContentIfPossible(
-      SwaggerSchema schema, String enumName) {
+    SwaggerSchema schema,
+    String enumName,
+  ) {
+    final unwrapped = schema.unwrappedNullableUnion ?? schema;
     enumName = getValidatedClassName(enumName);
 
-    if (schema.isEnum) {
-      final enumValues = schema.enumValues;
-
-      final enumNames = schema.enumNames ?? [];
-
-      final isInteger = isIntegerEnum(schema);
+    if (unwrapped.isEnum) {
+      final enumValues = unwrapped.enumValues;
+      final enumNames = unwrapped.enumNames ?? [];
+      final isInteger = isIntegerEnum(unwrapped);
 
       return EnumModel(
-        name: getValidatedClassName(enumName),
+        name: enumName,
         values: enumValues,
         enumNames: enumNames,
         isInteger: isInteger,
       );
-    } else if (schema.items != null) {
-      return generateEnumContentIfPossible(schema.items!, enumName);
+    } else if (unwrapped.items != null) {
+      return generateEnumContentIfPossible(unwrapped.items!, enumName);
     } else {
       return null;
     }
+  }
+
+  Map<String, SwaggerSchema> _collectAllOfEnumProperties(
+    SwaggerSchema schema,
+    Map<String, SwaggerSchema> schemas,
+    Set<String> visited,
+  ) {
+    final result = <String, SwaggerSchema>{};
+
+    for (final entry in schema.allOf) {
+      if (entry.hasRef) {
+        final refKey = entry.ref.getUnformattedRef();
+        if (visited.add(refKey)) {
+          final target =
+              schemas[refKey] ?? schemas[getValidatedClassName(refKey)];
+          if (target != null) {
+            result.addAll(
+              _collectAllOfEnumProperties(target, schemas, visited),
+            );
+          }
+        }
+      }
+      result.addAll(entry.properties);
+    }
+
+    result.addAll(schema.properties);
+    return result;
   }
 
   List<EnumModel> generateEnumsFromClasses(
@@ -311,79 +363,44 @@ ${allEnums.map((e) => e.toString()).join('\n')}
     SwaggerSchema schema,
     Map<String, SwaggerSchema> schemas,
   ) {
-    if (schema.isEnum) {
-      final enumModel = generateEnumContentIfPossible(schema, className);
+    final unwrapped = schema.unwrappedNullableUnion ?? schema;
+
+    if (unwrapped.isEnum) {
+      final enumModel = generateEnumContentIfPossible(unwrapped, className);
 
       return enumModel == null ? [] : [enumModel];
     }
 
-    if (schema.items != null) {
-      if (schema.items!.isEnum) {
-        final enumModel =
-            generateEnumContentIfPossible(schema.items!, className);
+    if (unwrapped.items != null) {
+      if (unwrapped.items!.isEnum) {
+        final enumModel = generateEnumContentIfPossible(
+          unwrapped.items!,
+          className,
+        );
         return enumModel == null ? [] : [enumModel];
       }
 
-      if (schema.items?.properties.isNotEmpty == true) {
-        var result = <EnumModel>[];
-
-        schema.items?.properties.forEach((key, value) {
-          final enumModel = generateEnumContentIfPossible(
-              value, '$className\$Item${key.pascalCase}');
-          if (enumModel != null) {
-            result.add(enumModel);
-          }
-        });
-
-        return result;
+      if (unwrapped.items?.properties.isNotEmpty == true) {
+        return generateEnumsContentFromModelProperties(
+          unwrapped.items!.properties,
+          '$className\$Item',
+        );
       }
 
-      final enumModel = generateEnumContentIfPossible(schema.items!, className);
+      final enumModel = generateEnumContentIfPossible(
+        unwrapped.items!,
+        className,
+      );
 
       return enumModel == null ? [] : [enumModel];
     }
 
-    Map<String, SwaggerSchema> properties;
+    final Map<String, SwaggerSchema> properties;
 
-    if (schema.allOf.isNotEmpty) {
-      final allOf = schema.allOf;
-      var propertiesContainer = allOf.firstWhereOrNull(
-        (e) => e.properties.isNotEmpty,
-      );
-
-      if (propertiesContainer != null) {
-        properties = Map.from(propertiesContainer.properties);
-      } else {
-        properties = Map.from(schema.properties);
-      }
-
-      var allOfRef = allOf.firstWhereOrNull((e) => e.hasRef);
-
-      if (allOfRef != null) {
-        final ref = allOfRef.ref;
-
-        final allOfModel = schemas[ref.getUnformattedRef()];
-
-        if (allOfModel?.allOf.isNotEmpty == true) {
-          final allOfRef =
-              allOfModel?.allOf.firstWhereOrNull((e) => e.hasRef)?.ref ?? '';
-          final allOfModelInside = schemas[allOfRef.getUnformattedRef()];
-
-          properties.addAll(allOfModelInside?.properties ?? {});
-        }
-
-        if (allOfModel?.allOf.isNotEmpty == true) {
-          final allOfInside = allOfModel?.allOf.first;
-
-          properties.addAll(allOfInside?.properties ?? {});
-        }
-
-        final allOfModelProperties = allOfModel?.properties ?? {};
-
-        properties.addAll(allOfModelProperties);
-      }
+    if (unwrapped.allOf.isNotEmpty) {
+      properties = _collectAllOfEnumProperties(unwrapped, schemas, <String>{});
     } else {
-      properties = schema.properties;
+      properties = unwrapped.properties;
     }
 
     if (properties.isEmpty) {

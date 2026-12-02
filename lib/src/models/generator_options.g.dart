@@ -13,7 +13,8 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
   ignoreHeaders: json['ignore_headers'] as bool? ?? false,
   separateModels: json['separate_models'] as bool? ?? false,
   classesWithNullabeLists:
-      (json['classes_with_nullabe_lists'] as List<dynamic>?)
+      (_readClassesWithNullableLists(json, 'classes_with_nullabe_lists')
+              as List<dynamic>?)
           ?.map((e) => e as String)
           .toList() ??
       const [],
@@ -44,7 +45,7 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
           )
           .toList() ??
       const <ResponseOverrideValueMap>[],
-  inputFolder: json['input_folder'] as String,
+  inputFolder: json['input_folder'] as String? ?? '',
   outputFolder: json['output_folder'] as String,
   enumsCaseSensitive: json['enums_case_sensitive'] as bool? ?? true,
   useRequiredAttributeForHeaders:
@@ -99,7 +100,7 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
       ) ??
       const {},
   overridenModels:
-      (json['overriden_models'] as List<dynamic>?)
+      (_readOverridenModels(json, 'overriden_models') as List<dynamic>?)
           ?.map(
             (e) => OverridenModelsItem.fromJson(
               Map<String, dynamic>.from(e as Map),
@@ -114,6 +115,7 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
       const [],
   includeNullQueryVars: json['include_null_query_vars'] as bool? ?? false,
   multipartFileType: json['multipart_file_type'] as String? ?? 'List<int>',
+  binaryFileType: json['binary_file_type'] as String? ?? 'List<int>',
   urlencodedFileType:
       json['urlencoded_file_type'] as String? ?? 'Map<String, String>',
   generateFirstSucceedResponse:
@@ -132,6 +134,7 @@ Map<String, dynamic> _$GeneratorOptionsToJson(
   'override_to_string': instance.overrideToString,
   'override_equals_and_hashcode': instance.overrideEqualsAndHashcode,
   'multipart_file_type': instance.multipartFileType,
+  'binary_file_type': instance.binaryFileType,
   'urlencoded_file_type': instance.urlencodedFileType,
   'with_converter': instance.withConverter,
   'scalars': instance.scalars,
@@ -160,11 +163,10 @@ Map<String, dynamic> _$GeneratorOptionsToJson(
   'exclude_paths': instance.excludePaths,
 };
 
-DefaultValueMap _$DefaultValueMapFromJson(Map<String, dynamic> json) =>
-    DefaultValueMap(
-      typeName: json['type_name'] as String? ?? '',
-      defaultValue: json['default_value'] as String? ?? '',
-    );
+DefaultValueMap _$DefaultValueMapFromJson(Map json) => DefaultValueMap(
+  typeName: json['type_name'] as String? ?? '',
+  defaultValue: json['default_value'] as String? ?? '',
+);
 
 Map<String, dynamic> _$DefaultValueMapToJson(DefaultValueMap instance) =>
     <String, dynamic>{
@@ -172,13 +174,12 @@ Map<String, dynamic> _$DefaultValueMapToJson(DefaultValueMap instance) =>
       'default_value': instance.defaultValue,
     };
 
-ResponseOverrideValueMap _$ResponseOverrideValueMapFromJson(
-  Map<String, dynamic> json,
-) => ResponseOverrideValueMap(
-  url: json['url'] as String? ?? '',
-  method: json['method'] as String? ?? '',
-  overriddenValue: json['overridden_value'] as String? ?? '',
-);
+ResponseOverrideValueMap _$ResponseOverrideValueMapFromJson(Map json) =>
+    ResponseOverrideValueMap(
+      url: json['url'] as String? ?? '',
+      method: json['method'] as String? ?? '',
+      overriddenValue: json['overridden_value'] as String? ?? '',
+    );
 
 Map<String, dynamic> _$ResponseOverrideValueMapToJson(
   ResponseOverrideValueMap instance,
@@ -188,12 +189,11 @@ Map<String, dynamic> _$ResponseOverrideValueMapToJson(
   'overridden_value': instance.overriddenValue,
 };
 
-DefaultHeaderValueMap _$DefaultHeaderValueMapFromJson(
-  Map<String, dynamic> json,
-) => DefaultHeaderValueMap(
-  headerName: json['header_name'] as String? ?? '',
-  defaultValue: json['default_value'] as String? ?? '',
-);
+DefaultHeaderValueMap _$DefaultHeaderValueMapFromJson(Map json) =>
+    DefaultHeaderValueMap(
+      headerName: json['header_name'] as String? ?? '',
+      defaultValue: json['default_value'] as String? ?? '',
+    );
 
 Map<String, dynamic> _$DefaultHeaderValueMapToJson(
   DefaultHeaderValueMap instance,
@@ -202,7 +202,7 @@ Map<String, dynamic> _$DefaultHeaderValueMapToJson(
   'default_value': instance.defaultValue,
 };
 
-InputUrl _$InputUrlFromJson(Map<String, dynamic> json) => InputUrl(
+InputUrl _$InputUrlFromJson(Map json) => InputUrl(
   url: json['url'] as String,
   fileName: json['file_name'] as String?,
 );
@@ -212,7 +212,7 @@ Map<String, dynamic> _$InputUrlToJson(InputUrl instance) => <String, dynamic>{
   'file_name': instance.fileName,
 };
 
-OverridenModelsItem _$OverridenModelsItemFromJson(Map<String, dynamic> json) =>
+OverridenModelsItem _$OverridenModelsItemFromJson(Map json) =>
     OverridenModelsItem(
       fileName: json['file_name'] as String,
       overridenModels: (json['overriden_models'] as List<dynamic>)
@@ -229,7 +229,7 @@ Map<String, dynamic> _$OverridenModelsItemToJson(
   'import_url': instance.importUrl,
 };
 
-CustomScalar _$CustomScalarFromJson(Map<String, dynamic> json) => CustomScalar(
+CustomScalar _$CustomScalarFromJson(Map json) => CustomScalar(
   type: json['type'] as String,
   deserialize: json['deserialize'] as String,
   serialize: json['serialize'] as String? ?? '',

@@ -13,7 +13,7 @@ class SwaggerRequestItems {
   @JsonKey(name: 'type', defaultValue: '')
   String type;
 
-  @JsonKey(name: 'enum', defaultValue: [])
+  @JsonKey(name: 'enum', fromJson: _enumValuesFromJson)
   List<String> enumValues;
 
   @JsonKey(name: '\$ref', defaultValue: '')
@@ -25,4 +25,11 @@ class SwaggerRequestItems {
 
   factory SwaggerRequestItems.fromJson(Map<String, dynamic> json) =>
       _$SwaggerRequestItemsFromJson(json);
+}
+
+List<String> _enumValuesFromJson(List<dynamic>? values) {
+  if (values == null) {
+    return const [];
+  }
+  return values.where((e) => e != null).map((e) => e.toString()).toList();
 }

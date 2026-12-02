@@ -43,9 +43,27 @@ Content? _mapContent(Map<String, dynamic>? json) {
     return null;
   }
 
-  final inner = json.values.first as Map<String, dynamic>;
+  for (final entry in json.entries) {
+    final baseType = entry.key.split(';').first.trim().toLowerCase();
+    if (baseType == 'application/json' && entry.value is Map<String, dynamic>) {
+      return Content.fromJson(entry.value as Map<String, dynamic>);
+    }
+  }
 
-  return Content.fromJson(inner);
+  for (final entry in json.entries) {
+    final baseType = entry.key.split(';').first.trim().toLowerCase();
+    if (baseType.endsWith('+json') && entry.value is Map<String, dynamic>) {
+      return Content.fromJson(entry.value as Map<String, dynamic>);
+    }
+  }
+
+  for (final value in json.values) {
+    if (value is Map<String, dynamic>) {
+      return Content.fromJson(value);
+    }
+  }
+
+  return null;
 }
 
 @JsonSerializable()
@@ -70,7 +88,7 @@ class Content {
   @JsonKey(name: 'schema')
   final SwaggerSchema? schema;
 
-  @JsonKey(name: 'ref')
+  @JsonKey(name: '\$ref')
   final String ref;
 
   bool get hasRef => ref.isNotEmpty;

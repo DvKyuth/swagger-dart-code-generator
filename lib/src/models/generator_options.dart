@@ -16,7 +16,7 @@ class GeneratorOptions {
     this.defaultValuesMap = const <DefaultValueMap>[],
     this.defaultHeaderValuesMap = const <DefaultHeaderValueMap>[],
     this.responseOverrideValueMap = const <ResponseOverrideValueMap>[],
-    required this.inputFolder,
+    this.inputFolder = '',
     required this.outputFolder,
     this.enumsCaseSensitive = true,
     this.useRequiredAttributeForHeaders = true,
@@ -39,12 +39,14 @@ class GeneratorOptions {
     this.generateToJsonFor = const [],
     this.includeNullQueryVars = false,
     this.multipartFileType = 'List<int>',
+    this.binaryFileType = 'List<int>',
     this.urlencodedFileType = 'Map<String, String>',
     this.generateFirstSucceedResponse = true,
   });
 
   /// Build options from a JSON map.
-  factory GeneratorOptions.fromJson(Map<String, dynamic> json) => _$GeneratorOptionsFromJson(json);
+  factory GeneratorOptions.fromJson(Map<String, dynamic> json) =>
+      _$GeneratorOptionsFromJson(json);
 
   final bool usePathForRequestNames;
   final bool generateFirstSucceedResponse;
@@ -55,9 +57,11 @@ class GeneratorOptions {
   final bool overrideToString;
   final bool overrideEqualsAndHashcode;
   final String multipartFileType;
+  final String binaryFileType;
   final String urlencodedFileType;
   final bool withConverter;
   final Map<String, CustomScalar> scalars;
+  @JsonKey(readValue: _readOverridenModels)
   final List<OverridenModelsItem> overridenModels;
   final List<String> generateToJsonFor;
   final List<String> additionalHeaders;
@@ -68,8 +72,10 @@ class GeneratorOptions {
   final bool ignoreHeaders;
   final bool enumsCaseSensitive;
   final bool? includeIfNull;
+  @JsonKey(defaultValue: '')
   final String inputFolder;
   final String outputFolder;
+  @JsonKey(readValue: _readClassesWithNullableLists)
   final List<String> classesWithNullabeLists;
   @JsonKey(fromJson: _cutFromModelNamesFromJson)
   final List<String> cutFromModelNames;
@@ -87,12 +93,13 @@ class GeneratorOptions {
   Map<String, dynamic> toJson() => _$GeneratorOptionsToJson(this);
 }
 
-@JsonSerializable(fieldRename: FieldRename.snake)
+@JsonSerializable(fieldRename: FieldRename.snake, anyMap: true)
 class DefaultValueMap {
   DefaultValueMap({required this.typeName, required this.defaultValue});
 
   /// Build a default value map from a JSON map.
-  factory DefaultValueMap.fromJson(Map<String, dynamic> json) => _$DefaultValueMapFromJson(json);
+  factory DefaultValueMap.fromJson(Map<String, dynamic> json) =>
+      _$DefaultValueMapFromJson(json);
 
   @JsonKey(defaultValue: '')
   final String typeName;
@@ -104,10 +111,13 @@ class DefaultValueMap {
   Map<String, dynamic> toJson() => _$DefaultValueMapToJson(this);
 }
 
-@JsonSerializable(fieldRename: FieldRename.snake)
+@JsonSerializable(fieldRename: FieldRename.snake, anyMap: true)
 class ResponseOverrideValueMap {
-  ResponseOverrideValueMap(
-      {required this.url, required this.method, required this.overriddenValue});
+  ResponseOverrideValueMap({
+    required this.url,
+    required this.method,
+    required this.overriddenValue,
+  });
 
   /// Build a default value map from a JSON map.
   factory ResponseOverrideValueMap.fromJson(Map<String, dynamic> json) =>
@@ -126,7 +136,7 @@ class ResponseOverrideValueMap {
   Map<String, dynamic> toJson() => _$ResponseOverrideValueMapToJson(this);
 }
 
-@JsonSerializable(fieldRename: FieldRename.snake)
+@JsonSerializable(fieldRename: FieldRename.snake, anyMap: true)
 class DefaultHeaderValueMap {
   DefaultHeaderValueMap({required this.headerName, required this.defaultValue});
 
@@ -142,12 +152,9 @@ class DefaultHeaderValueMap {
       _$DefaultHeaderValueMapFromJson(json);
 }
 
-@JsonSerializable(fieldRename: FieldRename.snake)
+@JsonSerializable(fieldRename: FieldRename.snake, anyMap: true)
 class InputUrl {
-  InputUrl({
-    required this.url,
-    this.fileName,
-  });
+  InputUrl({required this.url, this.fileName});
 
   @JsonKey()
   final String url;
@@ -157,10 +164,11 @@ class InputUrl {
 
   Map<String, dynamic> toJson() => _$InputUrlToJson(this);
 
-  factory InputUrl.fromJson(Map<String, dynamic> json) => _$InputUrlFromJson(json);
+  factory InputUrl.fromJson(Map<String, dynamic> json) =>
+      _$InputUrlFromJson(json);
 }
 
-@JsonSerializable(fieldRename: FieldRename.snake)
+@JsonSerializable(fieldRename: FieldRename.snake, anyMap: true)
 class OverridenModelsItem {
   @JsonKey()
   final String fileName;
@@ -181,7 +189,7 @@ class OverridenModelsItem {
       _$OverridenModelsItemFromJson(json);
 }
 
-@JsonSerializable(fieldRename: FieldRename.snake)
+@JsonSerializable(fieldRename: FieldRename.snake, anyMap: true)
 class CustomScalar {
   @JsonKey()
   final String type;
@@ -190,7 +198,8 @@ class CustomScalar {
   @JsonKey(defaultValue: '')
   final String serialize;
 
-  factory CustomScalar.fromJson(Map<String, dynamic> json) => _$CustomScalarFromJson(json);
+  factory CustomScalar.fromJson(Map<String, dynamic> json) =>
+      _$CustomScalarFromJson(json);
 
   CustomScalar({
     required this.type,
@@ -209,4 +218,13 @@ List<String> _cutFromModelNamesFromJson(Object? value) {
     return [value];
   }
   return const [];
+}
+
+Object? _readClassesWithNullableLists(Map<dynamic, dynamic> json, String key) {
+  return json['classes_with_nullabe_lists'] ??
+      json['classes_with_nullable_lists'];
+}
+
+Object? _readOverridenModels(Map<dynamic, dynamic> json, String key) {
+  return json['overriden_models'] ?? json['overridden_models'];
 }
