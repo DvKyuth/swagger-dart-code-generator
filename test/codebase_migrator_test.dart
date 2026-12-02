@@ -475,5 +475,205 @@ void sendOrder(DriverOrderServiceTypeEnum serviceType) {}
         );
       },
     );
+
+    test(
+      'migrates dollar-escaped enum values (explicit and dot-shorthand) and model fields/named args while leaving non-Swagger symbols untouched',
+      () {
+        writeTempFile('lib/services/translation_service.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+import 'package:sample_app/generated/merged.enums.swagger.dart' as enums;
+
+class TranslationService {
+  static String getTranslatedText(
+    TranslationFields field,
+    List<TranslationDto> list,
+  ) {
+    final direct = TranslationFields.name;
+    final aliased = MerchantTranslationFields.name;
+    final prefixed = enums.TranslationFields.name;
+    if (field == .name) {
+      return direct.toString() + aliased.toString() + prefixed.toString();
+    }
+    return switch (field) {
+      .name => 'name',
+      _ => 'other',
+    };
+  }
+}
+''');
+
+        writeTempFile('lib/views/product_view.dart', '''
+import 'package:sample_app/services/translation_service.dart';
+
+class DriftRow {
+  final bool required = false;
+}
+
+class ProductView {
+  String render() {
+    return TranslationService.getTranslatedText(.name, const []);
+  }
+
+  bool checkDrift(DriftRow row) {
+    return row.required;
+  }
+}
+''');
+
+        writeTempFile('lib/models/variant_repo.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+class VariantRepo {
+  MerchantFoodVariantUpdateReq build(
+    MerchantItemDto item,
+    MerchantFoodVariationDto variation,
+  ) {
+    final req = MerchantFoodVariantUpdateReq(
+      id: variation.id,
+      required: variation.required,
+    );
+    final updated = req.copyWith(required: false);
+    final mapped = item.foodVariations
+        ?.map((v) => MerchantFoodVariantUpdateReq(required: v.required))
+        .toList();
+    return mapped?.first ?? updated;
+  }
+}
+''');
+
+        final symbolMap = MigrationSymbolMap(
+          enumRenames: const {
+            'MerchantTranslationFields': 'TranslationFields',
+          },
+          enumValueRenames: const {
+            'TranslationFields': {'name': r'$name'},
+            'MerchantTranslationFields': {'name': r'$name'},
+          },
+          modelFieldRenames: const {
+            'MerchantFoodVariantUpdateReq': {'required': r'$required'},
+            'MerchantFoodVariationDto': {'required': r'$required'},
+          },
+          modelPropertyTypes: const {
+            'MerchantItemDto': {'foodVariations': 'MerchantFoodVariationDto'},
+          },
+          targetGeneratedFilePaths: const {
+            'lib/generated/merged.swagger.dart',
+            'lib/generated/merged.enums.swagger.dart',
+          },
+        );
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          autoMigrate: true,
+          autoMigrateDryRun: false,
+        );
+
+        final report = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+
+        expect(report.filesModified, equals(3));
+
+        final svc = readTempFile('lib/services/translation_service.dart');
+        expect(svc, contains(r'final direct = TranslationFields.$name;'));
+        expect(svc, contains(r'final aliased = TranslationFields.$name;'));
+        expect(svc, contains(r'final prefixed = enums.TranslationFields.$name;'));
+        expect(svc, contains(r'if (field == .$name)'));
+        expect(svc, contains(r'.$name =>'));
+
+        final view = readTempFile('lib/views/product_view.dart');
+        expect(
+          view,
+          contains(r'TranslationService.getTranslatedText(.$name, const [])'),
+        );
+        expect(view, contains('return row.required;'));
+
+        final repo = readTempFile('lib/models/variant_repo.dart');
+        expect(repo, contains(r'$required: variation.$required,'));
+        expect(repo, contains(r'req.copyWith($required: false);'));
+        expect(
+          repo,
+          contains(r'MerchantFoodVariantUpdateReq($required: v.$required)'),
+        );
+
+        // Idempotent on second run
+        final secondReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+        expect(secondReport.filesModified, equals(0));
+      },
+    );
+
+    test(
+      'adds null-aware operators (?.) for widened nullable fields while respecting null guards and non-Swagger types',
+      () {
+        writeTempFile('lib/models/widened_consumer.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+class LocalBox {
+  String widened = 'abc';
+}
+
+int readLengths(TranslationDto dto, LocalBox box) {
+  final a = dto.widened.length;
+  final b = dto.widened.toUpperCase().length;
+  final c = dto.items[0].length;
+  var d = 0;
+  if (dto.widened != null) {
+    d = dto.widened.length;
+  }
+  final e = box.widened.length;
+  return a + b + c + d + e;
+}
+''');
+
+        final symbolMap = MigrationSymbolMap(
+          widenedNullableFields: const {
+            'TranslationDto': {'widened', 'items'},
+          },
+          targetGeneratedFilePaths: const {
+            'lib/generated/merged.swagger.dart',
+          },
+        );
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          autoMigrate: true,
+          autoMigrateDryRun: false,
+        );
+
+        final report = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+
+        expect(report.filesModified, equals(1));
+        final updated = readTempFile('lib/models/widened_consumer.dart');
+        expect(updated, contains('final a = dto.widened?.length;'));
+        expect(
+          updated,
+          contains('final b = dto.widened?.toUpperCase().length;'),
+        );
+        expect(updated, contains('final c = dto.items?[0].length;'));
+        // Guarded access and non-Swagger object untouched
+        expect(updated, contains('d = dto.widened.length;'));
+        expect(updated, contains('final e = box.widened.length;'));
+
+        // Idempotent on second run
+        final secondReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+        expect(secondReport.filesModified, equals(0));
+      },
+    );
   });
 }

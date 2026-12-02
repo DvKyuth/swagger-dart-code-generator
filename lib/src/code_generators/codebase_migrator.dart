@@ -228,15 +228,87 @@ class CodebaseMigrator {
       );
     }
 
+    final fileContexts =
+        <
+          String,
+          ({
+            Map<String?, List<_CombinatorFilter>> confirmedPrefixes,
+            Set<ImportDirective> confirmedImportNodes,
+            Set<ExportDirective> confirmedExportNodes,
+            Set<String> nonSwaggerShownNames,
+          })
+        >{};
+
+    for (final relPosix in discoveredFiles) {
+      fileContexts[relPosix] = collectDirectives(relPosix, parsedFiles[relPosix]!);
+    }
+
+    // Build cross-file callable parameter enum signature index for dot-shorthand migration.
+    final callableSignatures = <String, _CallableEnumSignature>{};
+    if (symbolMap.enumValueRenames.isNotEmpty) {
+      final ambiguousKeys = <String>{};
+
+      void recordSignature(String key, FormalParameterList? paramList) {
+        if (paramList == null || ambiguousKeys.contains(key)) {
+          return;
+        }
+        final sig = _extractCallableEnumSignature(paramList, symbolMap);
+        if (sig.isEmpty) {
+          return;
+        }
+        final existing = callableSignatures[key];
+        if (existing == null) {
+          callableSignatures[key] = sig;
+        } else if (!existing.matches(sig)) {
+          callableSignatures.remove(key);
+          ambiguousKeys.add(key);
+        }
+      }
+
+      for (final relPosix in discoveredFiles) {
+        final ctx = fileContexts[relPosix]!;
+        if (ctx.confirmedPrefixes.isEmpty) {
+          continue;
+        }
+        final unit = parsedFiles[relPosix]!.unit;
+        for (final decl in unit.declarations) {
+          if (decl is ClassDeclaration) {
+            final className = decl.namePart.typeName.lexeme;
+            for (final member in decl.body.members) {
+              if (member is MethodDeclaration) {
+                final methodName = member.name.lexeme;
+                recordSignature('$className.$methodName', member.parameters);
+                recordSignature(methodName, member.parameters);
+              } else if (member is ConstructorDeclaration) {
+                final ctorName = member.name?.lexeme;
+                final full = ctorName == null ? className : '$className.$ctorName';
+                recordSignature(full, member.parameters);
+              }
+            }
+          } else if (decl is FunctionDeclaration) {
+            recordSignature(
+              decl.name.lexeme,
+              decl.functionExpression.parameters,
+            );
+          }
+        }
+      }
+    }
+
     for (final relPosix in discoveredFiles) {
       final parsed = parsedFiles[relPosix]!;
-      final ctx = collectDirectives(relPosix, parsed);
+      final ctx = fileContexts[relPosix]!;
       final confirmedPrefixes = ctx.confirmedPrefixes;
       final confirmedImportNodes = ctx.confirmedImportNodes;
       final confirmedExportNodes = ctx.confirmedExportNodes;
       final nonSwaggerShownNames = ctx.nonSwaggerShownNames;
 
-      if (confirmedPrefixes.isEmpty && confirmedExportNodes.isEmpty) {
+      final canMigrateCrossFileShorthands =
+          callableSignatures.isNotEmpty &&
+          parsed.content.contains('.');
+      if (confirmedPrefixes.isEmpty &&
+          confirmedExportNodes.isEmpty &&
+          !canMigrateCrossFileShorthands) {
         continue;
       }
 
@@ -272,6 +344,7 @@ class CodebaseMigrator {
         localTopLevelNames: localTopLevelNames,
         nonSwaggerShownNames: nonSwaggerShownNames,
         usesUnprefixedError: usesUnprefixedError,
+        callableSignatures: callableSignatures,
       );
       parsed.unit.accept(visitor);
 
@@ -473,6 +546,95 @@ class _CombinatorFilter {
   }
 }
 
+class _CallableEnumSignature {
+  const _CallableEnumSignature({
+    required this.positional,
+    required this.named,
+  });
+
+  final Map<int, String> positional;
+  final Map<String, String> named;
+
+  bool get isEmpty => positional.isEmpty && named.isEmpty;
+
+  bool matches(_CallableEnumSignature other) {
+    if (positional.length != other.positional.length ||
+        named.length != other.named.length) {
+      return false;
+    }
+    for (final e in positional.entries) {
+      if (other.positional[e.key] != e.value) return false;
+    }
+    for (final e in named.entries) {
+      if (other.named[e.key] != e.value) return false;
+    }
+    return true;
+  }
+}
+
+String? _extractTypeAnnotationName(TypeAnnotation? type) {
+  if (type is NamedType) {
+    final base = type.name.lexeme;
+    if ((base == 'List' || base == 'Iterable' || base == 'Set') &&
+        type.typeArguments != null &&
+        type.typeArguments!.arguments.length == 1) {
+      final inner = _extractTypeAnnotationName(
+        type.typeArguments!.arguments.first,
+      );
+      return inner != null ? 'List<$inner>' : null;
+    }
+    return base;
+  }
+  return null;
+}
+
+(String? name, String? typeName) _extractParamNameAndType(
+  FormalParameter param,
+) {
+  if (param is RegularFormalParameter) {
+    return (param.name?.lexeme, _extractTypeAnnotationName(param.type));
+  }
+  if (param is FieldFormalParameter) {
+    return (param.name.lexeme, _extractTypeAnnotationName(param.type));
+  }
+  return (param.name?.lexeme, null);
+}
+
+_CallableEnumSignature _extractCallableEnumSignature(
+  FormalParameterList paramList,
+  MigrationSymbolMap symbolMap,
+) {
+  final positional = <int, String>{};
+  final named = <String, String>{};
+  var posIndex = 0;
+
+  for (final param in paramList.parameters) {
+    final (name, typeName) = _extractParamNameAndType(param);
+    final resolvedEnum = typeName != null
+        ? (symbolMap.enumValueRenames.containsKey(typeName)
+              ? typeName
+              : (symbolMap.enumRenames[typeName] != null &&
+                        symbolMap.enumValueRenames.containsKey(
+                          symbolMap.enumRenames[typeName],
+                        )
+                    ? symbolMap.enumRenames[typeName]
+                    : null))
+        : null;
+    if (param.isNamed) {
+      if (name != null && resolvedEnum != null) {
+        named[name] = resolvedEnum;
+      }
+    } else {
+      if (resolvedEnum != null) {
+        positional[posIndex] = resolvedEnum;
+      }
+      posIndex++;
+    }
+  }
+
+  return _CallableEnumSignature(positional: positional, named: named);
+}
+
 class _ReferenceCollector extends RecursiveAstVisitor<void> {
   bool unprefixedErrorRefs = false;
 
@@ -498,6 +660,7 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     required this.localTopLevelNames,
     required this.nonSwaggerShownNames,
     required this.usesUnprefixedError,
+    required this.callableSignatures,
   });
 
   final String fileRelPosix;
@@ -511,17 +674,211 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
   final Set<String> localTopLevelNames;
   final Set<String> nonSwaggerShownNames;
   final bool usesUnprefixedError;
+  final Map<String, _CallableEnumSignature> callableSignatures;
 
   final List<MigrationEdit> edits = [];
   final List<MigrationWarning> warnings = [];
   final Set<int> _editedOffsets = {};
   final List<Set<String>> _localScopes = [];
+  final List<Map<String, String>> _typeScopes = [];
 
   bool _isLocalVariable(String name) {
     for (var i = _localScopes.length - 1; i >= 0; i--) {
       if (_localScopes[i].contains(name)) {
         return true;
       }
+    }
+    return false;
+  }
+
+  String? _lookupVarType(String name) {
+    for (var i = _typeScopes.length - 1; i >= 0; i--) {
+      final t = _typeScopes[i][name];
+      if (t != null) return t;
+    }
+    return null;
+  }
+
+  String? _resolveSwaggerTypeName(String? rawType) {
+    if (rawType == null) return null;
+    if (symbolMap.enumValueRenames.containsKey(rawType) ||
+        symbolMap.modelFieldRenames.containsKey(rawType) ||
+        symbolMap.modelPropertyTypes.containsKey(rawType) ||
+        symbolMap.widenedNullableFields.containsKey(rawType)) {
+      return rawType;
+    }
+    final modelAlias = symbolMap.modelRenames[rawType];
+    if (modelAlias != null) return modelAlias;
+    final enumAlias = symbolMap.enumRenames[rawType];
+    if (enumAlias != null) return enumAlias;
+    return null;
+  }
+
+  String? _unwrapListType(String? typeName) {
+    if (typeName == null) return null;
+    if (typeName.startsWith('List<') && typeName.endsWith('>')) {
+      return typeName.substring(5, typeName.length - 1);
+    }
+    return null;
+  }
+
+  String? _inferExpressionType(Expression? expr) {
+    if (expr == null) return null;
+    if (expr is ParenthesizedExpression) {
+      return _inferExpressionType(expr.expression);
+    }
+    if (expr is PostfixExpression && expr.operator.lexeme == '!') {
+      return _inferExpressionType(expr.operand);
+    }
+    if (expr is BinaryExpression && expr.operator.lexeme == '??') {
+      return _inferExpressionType(expr.leftOperand);
+    }
+    if (expr is SimpleIdentifier) {
+      return _lookupVarType(expr.name);
+    }
+    if (expr is PrefixedIdentifier) {
+      final targetType = _lookupVarType(expr.prefix.name);
+      if (targetType != null) {
+        return symbolMap.modelPropertyTypes[targetType]?[expr.identifier.name];
+      }
+      return null;
+    }
+    if (expr is PropertyAccess) {
+      final targetType = _inferExpressionType(expr.target);
+      if (targetType != null) {
+        return symbolMap.modelPropertyTypes[targetType]?[expr.propertyName.name];
+      }
+      return null;
+    }
+    if (expr is InstanceCreationExpression) {
+      final name = expr.constructorName.type.name.lexeme;
+      return _resolveSwaggerTypeName(name);
+    }
+    if (expr is MethodInvocation) {
+      final target = expr.target;
+      final method = expr.methodName.name;
+      if (target == null) {
+        return _resolveSwaggerTypeName(method);
+      }
+      if (target is SimpleIdentifier &&
+          confirmedPrefixes.containsKey(target.name)) {
+        return _resolveSwaggerTypeName(method);
+      }
+      if (method == 'copyWith' || method == 'copyWithWrapped') {
+        return _inferExpressionType(target);
+      }
+    }
+    return null;
+  }
+
+  String? _inferIterableElementType(Expression? expr) {
+    if (expr == null) return null;
+    if (expr is ParenthesizedExpression) {
+      return _inferIterableElementType(expr.expression);
+    }
+    if (expr is PostfixExpression && expr.operator.lexeme == '!') {
+      return _inferIterableElementType(expr.operand);
+    }
+    if (expr is BinaryExpression && expr.operator.lexeme == '??') {
+      return _inferIterableElementType(expr.leftOperand);
+    }
+    if (expr is SimpleIdentifier) {
+      final t = _lookupVarType(expr.name);
+      return _unwrapListType(t) ?? _resolveSwaggerTypeName(t);
+    }
+    if (expr is PrefixedIdentifier) {
+      final targetType = _lookupVarType(expr.prefix.name);
+      if (targetType != null) {
+        return symbolMap.modelPropertyTypes[targetType]?[expr.identifier.name];
+      }
+    }
+    if (expr is PropertyAccess) {
+      final targetType = _inferExpressionType(expr.target);
+      if (targetType != null) {
+        return symbolMap.modelPropertyTypes[targetType]?[expr.propertyName.name];
+      }
+    }
+    return null;
+  }
+
+  void _rewriteModelNamedArgs(String modelName, ArgumentList argumentList) {
+    final fieldRenames = symbolMap.modelFieldRenames[modelName];
+    if (fieldRenames == null || fieldRenames.isEmpty) {
+      return;
+    }
+    for (final arg in argumentList.arguments) {
+      if (arg is NamedArgument) {
+        final label = arg.name;
+        final escaped = fieldRenames[label.lexeme];
+        if (escaped != null) {
+          _recordEdit(label.offset, label.length, escaped, label.lexeme);
+        }
+      }
+    }
+  }
+
+  bool _isWidenedNullableAccess(Expression? expr) {
+    if (symbolMap.widenedNullableFields.isEmpty || expr == null) {
+      return false;
+    }
+    var cur = expr;
+    while (cur is ParenthesizedExpression) {
+      cur = cur.expression;
+    }
+    if (cur is PrefixedIdentifier) {
+      final objType = _lookupVarType(cur.prefix.name);
+      if (objType == null) return false;
+      return symbolMap.widenedNullableFields[objType]?.contains(
+            cur.identifier.name,
+          ) ??
+          false;
+    }
+    if (cur is PropertyAccess) {
+      final objType = _inferExpressionType(cur.target);
+      if (objType == null) return false;
+      return symbolMap.widenedNullableFields[objType]?.contains(
+            cur.propertyName.name,
+          ) ??
+          false;
+    }
+    return false;
+  }
+
+  bool _isNullGuarded(Expression target) {
+    final targetSource = target.toSource();
+    bool conditionGuardsTarget(Expression cond) {
+      if (cond is BinaryExpression) {
+        if (cond.operator.lexeme == '!=' &&
+            cond.rightOperand is NullLiteral &&
+            cond.leftOperand.toSource() == targetSource) {
+          return true;
+        }
+        if (cond.operator.lexeme == '&&') {
+          return conditionGuardsTarget(cond.leftOperand) ||
+              conditionGuardsTarget(cond.rightOperand);
+        }
+      }
+      return false;
+    }
+
+    AstNode? cur = target.parent;
+    while (cur != null) {
+      if (cur is IfStatement && conditionGuardsTarget(cur.expression)) {
+        return true;
+      }
+      if (cur is ConditionalExpression &&
+          conditionGuardsTarget(cur.condition)) {
+        return true;
+      }
+      if (cur is BinaryExpression &&
+          cur.operator.lexeme == '&&' &&
+          conditionGuardsTarget(cur.leftOperand)) {
+        return true;
+      }
+      if (cur is FunctionBody) {
+        break;
+      }
+      cur = cur.parent;
     }
     return false;
   }
@@ -722,58 +1079,209 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
     }
   }
 
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) {
+  void _pushParamsScope(FormalParameterList? paramList) {
     final scope = <String>{};
-    if (node.parameters != null) {
-      for (final param in node.parameters!.parameters) {
-        final name = param.name?.lexeme;
-        if (name != null) scope.add(name);
+    final typeScope = <String, String>{};
+    if (paramList != null) {
+      for (final param in paramList.parameters) {
+        final (name, typeName) = _extractParamNameAndType(param);
+        if (name != null) {
+          scope.add(name);
+          if (typeName != null) {
+            final inner = _unwrapListType(typeName);
+            if (inner != null) {
+              final resolvedInner = _resolveSwaggerTypeName(inner);
+              if (resolvedInner != null) {
+                typeScope[name] = 'List<$resolvedInner>';
+              }
+            } else {
+              final resolved = _resolveSwaggerTypeName(typeName);
+              if (resolved != null) {
+                typeScope[name] = resolved;
+              }
+            }
+          }
+        }
       }
     }
     _localScopes.add(scope);
-    super.visitMethodDeclaration(node);
+    _typeScopes.add(typeScope);
+  }
+
+  void _popScope() {
     _localScopes.removeLast();
+    _typeScopes.removeLast();
+  }
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    final typeScope = <String, String>{};
+    for (final member in node.body.members) {
+      if (member is FieldDeclaration) {
+        final typeName = _extractTypeAnnotationName(member.fields.type);
+        if (typeName != null) {
+          final inner = _unwrapListType(typeName);
+          final resolved = inner != null
+              ? (_resolveSwaggerTypeName(inner) != null
+                    ? 'List<${_resolveSwaggerTypeName(inner)}>'
+                    : null)
+              : _resolveSwaggerTypeName(typeName);
+          if (resolved != null) {
+            for (final v in member.fields.variables) {
+              typeScope[v.name.lexeme] = resolved;
+            }
+          }
+        }
+      }
+    }
+    _localScopes.add(<String>{});
+    _typeScopes.add(typeScope);
+    super.visitClassDeclaration(node);
+    _popScope();
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _pushParamsScope(node.parameters);
+    super.visitMethodDeclaration(node);
+    _popScope();
   }
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
-    final scope = <String>{};
-    final params = node.functionExpression.parameters;
-    if (params != null) {
-      for (final param in params.parameters) {
-        final name = param.name?.lexeme;
-        if (name != null) scope.add(name);
-      }
-    }
-    _localScopes.add(scope);
+    _pushParamsScope(node.functionExpression.parameters);
     super.visitFunctionDeclaration(node);
-    _localScopes.removeLast();
+    _popScope();
   }
 
   @override
   void visitConstructorDeclaration(ConstructorDeclaration node) {
-    final scope = <String>{};
-    for (final param in node.parameters.parameters) {
-      final name = param.name?.lexeme;
-      if (name != null) scope.add(name);
-    }
-    _localScopes.add(scope);
+    _pushParamsScope(node.parameters);
     super.visitConstructorDeclaration(node);
-    _localScopes.removeLast();
+    _popScope();
   }
 
   @override
   void visitBlock(Block node) {
     _localScopes.add(<String>{});
+    _typeScopes.add(<String, String>{});
     super.visitBlock(node);
-    _localScopes.removeLast();
+    _popScope();
+  }
+
+  @override
+  void visitForStatement(ForStatement node) {
+    final scope = <String>{};
+    final typeScope = <String, String>{};
+    final parts = node.forLoopParts;
+    if (parts is ForEachPartsWithDeclaration) {
+      final name = parts.loopVariable.name.lexeme;
+      scope.add(name);
+      final explicitType = _extractTypeAnnotationName(parts.loopVariable.type);
+      final resolved = _resolveSwaggerTypeName(explicitType) ??
+          _inferIterableElementType(parts.iterable);
+      if (resolved != null) {
+        typeScope[name] = resolved;
+      }
+    }
+    _localScopes.add(scope);
+    _typeScopes.add(typeScope);
+    super.visitForStatement(node);
+    _popScope();
+  }
+
+  @override
+  void visitForElement(ForElement node) {
+    final scope = <String>{};
+    final typeScope = <String, String>{};
+    final parts = node.forLoopParts;
+    if (parts is ForEachPartsWithDeclaration) {
+      final name = parts.loopVariable.name.lexeme;
+      scope.add(name);
+      final explicitType = _extractTypeAnnotationName(parts.loopVariable.type);
+      final resolved = _resolveSwaggerTypeName(explicitType) ??
+          _inferIterableElementType(parts.iterable);
+      if (resolved != null) {
+        typeScope[name] = resolved;
+      }
+    }
+    _localScopes.add(scope);
+    _typeScopes.add(typeScope);
+    super.visitForElement(node);
+    _popScope();
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    final scope = <String>{};
+    final typeScope = <String, String>{};
+    final params = node.parameters;
+    if (params != null && params.parameters.isNotEmpty) {
+      for (final param in params.parameters) {
+        final (name, typeName) = _extractParamNameAndType(param);
+        if (name != null) {
+          scope.add(name);
+          final resolved = _resolveSwaggerTypeName(typeName);
+          if (resolved != null) {
+            typeScope[name] = resolved;
+          }
+        }
+      }
+      // Infer first parameter type from iterable method call: items.map((e) => ...)
+      final firstParamName = params.parameters.first.name?.lexeme;
+      if (firstParamName != null && !typeScope.containsKey(firstParamName)) {
+        final argList = node.parent;
+        final invocation = argList is ArgumentList ? argList.parent : null;
+        if (invocation is MethodInvocation &&
+            const {
+              'map',
+              'where',
+              'forEach',
+              'expand',
+              'firstWhere',
+              'firstWhereOrNull',
+              'lastWhere',
+              'any',
+              'every',
+            }.contains(invocation.methodName.name)) {
+          final elemType = _inferIterableElementType(invocation.target);
+          if (elemType != null) {
+            typeScope[firstParamName] = elemType;
+          }
+        }
+      }
+    }
+    _localScopes.add(scope);
+    _typeScopes.add(typeScope);
+    super.visitFunctionExpression(node);
+    _popScope();
   }
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
+    final name = node.name.lexeme;
     if (_localScopes.isNotEmpty) {
-      _localScopes.last.add(node.name.lexeme);
+      _localScopes.last.add(name);
+    }
+    if (_typeScopes.isNotEmpty) {
+      String? resolved;
+      final parent = node.parent;
+      if (parent is VariableDeclarationList) {
+        final explicitType = _extractTypeAnnotationName(parent.type);
+        if (explicitType != null) {
+          final inner = _unwrapListType(explicitType);
+          if (inner != null) {
+            final ri = _resolveSwaggerTypeName(inner);
+            resolved = ri != null ? 'List<$ri>' : null;
+          } else {
+            resolved = _resolveSwaggerTypeName(explicitType);
+          }
+        }
+      }
+      resolved ??= _inferExpressionType(node.initializer);
+      if (resolved != null) {
+        _typeScopes.last[name] = resolved;
+      }
     }
     super.visitVariableDeclaration(node);
   }
@@ -788,8 +1296,9 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
       scope.add(node.stackTraceParameter!.name.lexeme);
     }
     _localScopes.add(scope);
+    _typeScopes.add(<String, String>{});
     super.visitCatchClause(node);
-    _localScopes.removeLast();
+    _popScope();
   }
 
   @override
@@ -863,9 +1372,8 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
               targetType,
               '$prefixName.$idName',
             );
-            final fromJsonArg = wrapperRef.arg.userFromJsonExpr(
-              null,
-              prefixName,
+            final fromJsonArg = wrapperRef.userFromJsonArgExpr(
+              importPrefix: prefixName,
             );
             _recordEdit(args.first.end, 0, ', $fromJsonArg', '');
           } else {
@@ -887,7 +1395,7 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
       }
     }
 
-    // Case 2: Unprefixed `ExpressPayByEnum.sender` or `ExpressOrderDto.fromJsonFactory`
+    // Case 2: Unprefixed `ExpressPayByEnum.sender` or `TranslationFields.name` or `variant.required`
     if (!_isLocalVariable(prefixName)) {
       final replacement = _lookupReplacement(prefixName);
       if (replacement != null &&
@@ -905,7 +1413,285 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
           prefixName,
         );
       }
+
+      if (_isSymbolConfirmed(prefixName, null)) {
+        final valRename = symbolMap.enumValueRenames[prefixName]?[idName];
+        if (valRename != null) {
+          _recordEdit(
+            node.identifier.offset,
+            node.identifier.length,
+            valRename,
+            idName,
+          );
+        }
+      }
     }
+
+    // Case 3: Property access on a typed local variable / parameter / field (`variant.required`)
+    final varType = _lookupVarType(prefixName);
+    if (varType != null) {
+      final fieldRename = symbolMap.modelFieldRenames[varType]?[idName];
+      if (fieldRename != null) {
+        _recordEdit(
+          node.identifier.offset,
+          node.identifier.length,
+          fieldRename,
+          idName,
+        );
+      }
+    }
+  }
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    final propName = node.propertyName.name;
+    final target = node.target;
+
+    if (target is PrefixedIdentifier &&
+        confirmedPrefixes.containsKey(target.prefix.name)) {
+      final prefixName = target.prefix.name;
+      final enumName = target.identifier.name;
+      if (_isSymbolConfirmed(enumName, prefixName)) {
+        final valRename = symbolMap.enumValueRenames[enumName]?[propName];
+        if (valRename != null) {
+          _recordEdit(
+            node.propertyName.offset,
+            node.propertyName.length,
+            valRename,
+            propName,
+          );
+        }
+      }
+    } else {
+      if (!node.isNullAware &&
+          node.operator.lexeme == '.' &&
+          target != null &&
+          _isWidenedNullableAccess(target) &&
+          !_isNullGuarded(target)) {
+        _recordEdit(node.operator.offset, node.operator.length, '?.', '.');
+      }
+      final targetType = _inferExpressionType(target);
+      if (targetType != null) {
+        final fieldRename = symbolMap.modelFieldRenames[targetType]?[propName];
+        if (fieldRename != null) {
+          _recordEdit(
+            node.propertyName.offset,
+            node.propertyName.length,
+            fieldRename,
+            propName,
+          );
+        }
+      }
+    }
+
+    super.visitPropertyAccess(node);
+  }
+
+  @override
+  void visitIndexExpression(IndexExpression node) {
+    final target = node.target;
+    if (!node.isNullAware &&
+        node.question == null &&
+        target != null &&
+        _isWidenedNullableAccess(target) &&
+        !_isNullGuarded(target)) {
+      _recordEdit(node.leftBracket.offset, 0, '?', '');
+    }
+    super.visitIndexExpression(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final typeName = node.constructorName.type.name.lexeme;
+    final prefix = node.constructorName.type.importPrefix?.name.lexeme;
+    if (_isSymbolConfirmed(typeName, prefix)) {
+      _rewriteModelNamedArgs(typeName, node.argumentList);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitDotShorthandPropertyAccess(DotShorthandPropertyAccess node) {
+    final propName = node.propertyName.name;
+    final enumName = _inferDotShorthandEnumType(node);
+    if (enumName != null) {
+      final valRename = symbolMap.enumValueRenames[enumName]?[propName];
+      if (valRename != null) {
+        _recordEdit(
+          node.propertyName.offset,
+          node.propertyName.length,
+          valRename,
+          propName,
+        );
+      }
+    }
+    super.visitDotShorthandPropertyAccess(node);
+  }
+
+  String? _inferDotShorthandEnumType(DotShorthandPropertyAccess node) {
+    final parent = node.parent;
+    if (parent is NamedArgument) {
+      final argName = parent.name.lexeme;
+      final argList = parent.parent;
+      if (argList is ArgumentList) {
+        final call = argList.parent;
+        if (call is InstanceCreationExpression) {
+          final modelName = _resolveSwaggerTypeName(
+            call.constructorName.type.name.lexeme,
+          );
+          if (modelName != null) {
+            final t = symbolMap.modelPropertyTypes[modelName]?[argName];
+            if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+              return t;
+            }
+          }
+          final sig =
+              callableSignatures[call.constructorName.type.name.lexeme];
+          return sig?.named[argName];
+        }
+        if (call is MethodInvocation) {
+          final target = call.target;
+          final methodName = call.methodName.name;
+          if (target == null) {
+            final modelName = _resolveSwaggerTypeName(methodName);
+            if (modelName != null) {
+              final t = symbolMap.modelPropertyTypes[modelName]?[argName];
+              if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+                return t;
+              }
+            }
+            return callableSignatures[methodName]?.named[argName];
+          }
+          if (target is SimpleIdentifier &&
+              confirmedPrefixes.containsKey(target.name)) {
+            final modelName = _resolveSwaggerTypeName(methodName);
+            if (modelName != null) {
+              final t = symbolMap.modelPropertyTypes[modelName]?[argName];
+              if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+                return t;
+              }
+            }
+          }
+          if (methodName == 'copyWith' || methodName == 'copyWithWrapped') {
+            final targetType = _inferExpressionType(target);
+            if (targetType != null) {
+              final t = symbolMap.modelPropertyTypes[targetType]?[argName];
+              if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+                return t;
+              }
+            }
+          }
+          if (target is SimpleIdentifier) {
+            final sig =
+                callableSignatures['${target.name}.$methodName'] ??
+                callableSignatures[methodName];
+            if (sig != null && sig.named.containsKey(argName)) {
+              return sig.named[argName];
+            }
+          } else {
+            final targetType = _inferExpressionType(target);
+            if (targetType != null) {
+              final sig =
+                  callableSignatures['$targetType.$methodName'] ??
+                  callableSignatures[methodName];
+              if (sig != null && sig.named.containsKey(argName)) {
+                return sig.named[argName];
+              }
+            } else {
+              final sig = callableSignatures[methodName];
+              if (sig != null && sig.named.containsKey(argName)) {
+                return sig.named[argName];
+              }
+            }
+          }
+        }
+      }
+    } else if (parent is ArgumentList) {
+      var posIndex = 0;
+      for (final arg in parent.arguments) {
+        if (identical(arg, node)) break;
+        if (arg is! NamedArgument) posIndex++;
+      }
+      final call = parent.parent;
+      if (call is MethodInvocation) {
+        final target = call.target;
+        final methodName = call.methodName.name;
+        if (target == null) {
+          return callableSignatures[methodName]?.positional[posIndex];
+        }
+        if (target is SimpleIdentifier) {
+          final sig =
+              callableSignatures['${target.name}.$methodName'] ??
+              callableSignatures[methodName];
+          if (sig != null && sig.positional.containsKey(posIndex)) {
+            return sig.positional[posIndex];
+          }
+        } else {
+          final targetType = _inferExpressionType(target);
+          final sig =
+              (targetType != null
+                  ? callableSignatures['$targetType.$methodName']
+                  : null) ??
+              callableSignatures[methodName];
+          if (sig != null && sig.positional.containsKey(posIndex)) {
+            return sig.positional[posIndex];
+          }
+        }
+      } else if (call is InstanceCreationExpression) {
+        final sig = callableSignatures[call.constructorName.type.name.lexeme];
+        return sig?.positional[posIndex];
+      }
+    } else if (parent is BinaryExpression &&
+        (parent.operator.lexeme == '==' || parent.operator.lexeme == '!=')) {
+      final other = identical(parent.leftOperand, node)
+          ? parent.rightOperand
+          : parent.leftOperand;
+      final t = _inferExpressionType(other);
+      if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+        return t;
+      }
+    } else if (parent is AssignmentExpression &&
+        identical(parent.rightHandSide, node)) {
+      final t = _inferExpressionType(parent.leftHandSide);
+      if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+        return t;
+      }
+    } else if (parent is VariableDeclaration &&
+        identical(parent.initializer, node)) {
+      final list = parent.parent;
+      if (list is VariableDeclarationList) {
+        final explicit = _resolveSwaggerTypeName(
+          _extractTypeAnnotationName(list.type),
+        );
+        if (explicit != null && symbolMap.enumValueRenames.containsKey(explicit)) {
+          return explicit;
+        }
+      }
+    } else {
+      // Check enclosing switch statement / expression
+      AstNode? cur = parent;
+      while (cur != null) {
+        if (cur is SwitchStatement) {
+          final t = _inferExpressionType(cur.expression);
+          if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+            return t;
+          }
+          break;
+        }
+        if (cur is SwitchExpression) {
+          final t = _inferExpressionType(cur.expression);
+          if (t != null && symbolMap.enumValueRenames.containsKey(t)) {
+            return t;
+          }
+          break;
+        }
+        if (cur is FunctionBody || cur is ArgumentList) {
+          break;
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
   }
 
   @override
@@ -934,6 +1720,10 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
           methodName,
         );
       }
+      if (!_isLocalVariable(methodName) &&
+          _isSymbolConfirmed(methodName, null)) {
+        _rewriteModelNamedArgs(methodName, node.argumentList);
+      }
     } else if (target is SimpleIdentifier) {
       final targetName = target.name;
       if (confirmedPrefixes.containsKey(targetName)) {
@@ -948,6 +1738,14 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
             replacement,
             methodName,
           );
+        }
+        if (_isSymbolConfirmed(methodName, targetName)) {
+          _rewriteModelNamedArgs(methodName, node.argumentList);
+        }
+      } else if (methodName == 'copyWith' || methodName == 'copyWithWrapped') {
+        final targetType = _inferExpressionType(target);
+        if (targetType != null) {
+          _rewriteModelNamedArgs(targetType, node.argumentList);
         }
       } else if (!_isLocalVariable(targetName)) {
         // Unprefixed static/factory call: ExpressOrderDto.fromJson(json)
@@ -967,7 +1765,7 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
             if (wrapperRef != null && args.length == 1) {
               final targetType = wrapperRef.toDartType(useEnumPrefix: false);
               _recordEdit(target.offset, target.length, targetType, targetName);
-              final fromJsonArg = wrapperRef.arg.userFromJsonExpr();
+              final fromJsonArg = wrapperRef.userFromJsonArgExpr();
               _recordEdit(args.first.end, 0, ', $fromJsonArg', '');
             } else {
               _addWarning(
@@ -981,6 +1779,19 @@ class _MigrationAstVisitor extends RecursiveAstVisitor<void> {
           }
         }
       }
+    } else if (methodName == 'copyWith' || methodName == 'copyWithWrapped') {
+      final targetType = _inferExpressionType(target);
+      if (targetType != null) {
+        _rewriteModelNamedArgs(targetType, node.argumentList);
+      }
+    }
+
+    if (!node.isNullAware &&
+        node.operator?.lexeme == '.' &&
+        target != null &&
+        _isWidenedNullableAccess(target) &&
+        !_isNullGuarded(target)) {
+      _recordEdit(node.operator!.offset, node.operator!.length, '?.', '.');
     }
 
     super.visitMethodInvocation(node);

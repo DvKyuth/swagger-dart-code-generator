@@ -472,5 +472,123 @@ void main() {
         );
       },
     );
+
+    test(
+      'preserves per-schema nullability on non-list generic wrappers (ResponseOf<T> vs ResponseOf<T?>)',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'paths': {
+            '/orders/{id}': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {
+                          r'$ref': '#/components/schemas/ResponseOfOrderDto',
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            '/orders/note': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {
+                          r'$ref': '#/components/schemas/ResponseOfNullableString',
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          'components': {
+            'schemas': {
+              'OrderDto': {
+                'type': 'object',
+                'properties': {
+                  'id': {'type': 'string'},
+                },
+              },
+              'ResponseOfOrderDto': {
+                'type': 'object',
+                'required': ['data'],
+                'properties': {
+                  'success': {'type': 'boolean'},
+                  'data': {r'$ref': '#/components/schemas/OrderDto'},
+                },
+              },
+              'ResponseOfNullableString': {
+                'type': 'object',
+                'properties': {
+                  'success': {'type': 'boolean'},
+                  'data': {'type': 'string', 'nullable': true},
+                },
+              },
+            },
+          },
+        });
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          genericWrappers: const [
+            GenericWrapperConfig(
+              name: 'ResponseOf',
+              pattern: r'^ResponseOf(.+)$',
+              genericField: 'data',
+            ),
+          ],
+        );
+
+        final wrappers = analyzeGenericWrappers(
+          root: root,
+          options: options,
+          getValidatedClassName: (s) => s,
+          enumNames: const {},
+        );
+
+        final models = SwaggerModelsGeneratorV3(options).generate(
+          root: root,
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+          genericWrappers: wrappers,
+        );
+        expect(models, contains('required this.data,'));
+        expect(models, contains('final T data;'));
+
+        final requests = SwaggerRequestsGenerator(options).generate(
+          swaggerRoot: root,
+          className: 'ApiClient',
+          fileName: 'api',
+          allEnums: <EnumModel>[],
+          genericWrappers: wrappers,
+        );
+        expect(
+          requests,
+          contains('Future<chopper.Response<ResponseOf<OrderDto>>>'),
+        );
+        expect(
+          requests,
+          contains('Future<chopper.Response<ResponseOf<String?>>>'),
+        );
+        expect(
+          requests,
+          contains(
+            'generatedMapping.putIfAbsent(ResponseOf<String?>, () => (json) => ResponseOf<String?>.fromJson(json, (v) => v == null ? null : v as String));',
+          ),
+        );
+      },
+    );
   });
 }

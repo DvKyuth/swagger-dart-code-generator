@@ -183,7 +183,9 @@ class NestedWrapperGenericArg extends GenericArgSpec {
       importPrefix: importPrefix,
       useEnumPrefix: false,
     );
-    final innerFromJson = wrapper.arg.userFromJsonExpr(null, importPrefix);
+    final innerFromJson = wrapper.userFromJsonArgExpr(
+      importPrefix: importPrefix,
+    );
     final body = '$dartType.fromJson($v as Map<String, dynamic>, $innerFromJson)';
     return paramName != null ? body : '(v) => $body';
   }
@@ -201,17 +203,41 @@ class GenericTypeRef {
     required this.wrapperName,
     required this.isList,
     required this.arg,
+    this.isArgNullable = false,
   });
 
   final String wrapperName;
   final bool isList;
   final GenericArgSpec arg;
+  final bool isArgNullable;
 
   String toDartType({String? importPrefix, bool useEnumPrefix = true}) {
+    final inner = arg.toDartType(
+      importPrefix: importPrefix,
+      useEnumPrefix: useEnumPrefix,
+    );
+    final qualifiedArg =
+        isArgNullable && !inner.endsWith('?') && inner != 'dynamic'
+        ? '$inner?'
+        : inner;
     final qualifiedWrapper = importPrefix != null
         ? '$importPrefix.$wrapperName'
         : wrapperName;
-    return '$qualifiedWrapper<${arg.toDartType(importPrefix: importPrefix, useEnumPrefix: useEnumPrefix)}>';
+    return '$qualifiedWrapper<$qualifiedArg>';
+  }
+
+  String fromJsonArgExpr() {
+    if (!isArgNullable) {
+      return arg.fromJsonExpr();
+    }
+    return '(v) => v == null ? null : ${arg.fromJsonExpr('v')}';
+  }
+
+  String userFromJsonArgExpr({String? importPrefix}) {
+    if (!isArgNullable) {
+      return arg.userFromJsonExpr(null, importPrefix);
+    }
+    return '(v) => v == null ? null : ${arg.userFromJsonExpr('v', importPrefix)}';
   }
 
   void collectRegistrations(List<String> outLines, Set<String> seen) {
@@ -219,7 +245,7 @@ class GenericTypeRef {
     final fullType = toDartType();
     if (seen.add('wrapper:$fullType')) {
       outLines.add(
-        'generatedMapping.putIfAbsent($fullType, () => (json) => $fullType.fromJson(json, ${arg.fromJsonExpr()}));',
+        'generatedMapping.putIfAbsent($fullType, () => (json) => $fullType.fromJson(json, ${fromJsonArgExpr()}));',
       );
     }
   }
@@ -347,7 +373,8 @@ GenericWrapperAnalysis analyzeGenericWrappers({
     final keys = entry.value.keys;
     final templateSource = allSchemas[keys.first]!;
 
-    var isGenericNullable = false;
+    var hasNullable = false;
+    var hasNonNullable = false;
     for (final k in keys) {
       final s = allSchemas[k]!;
       final prop = s.properties[config.genericField];
@@ -355,10 +382,14 @@ GenericWrapperAnalysis analyzeGenericWrappers({
       if (!isReq ||
           prop?.isNullable == true ||
           prop?.shouldBeNullable == true) {
-        isGenericNullable = true;
-        break;
+        hasNullable = true;
+      } else {
+        hasNonNullable = true;
       }
     }
+    final isGenericNullable = config.isList
+        ? hasNullable
+        : (hasNullable && !hasNonNullable);
 
     // Build outer schema without genericField
     final outerProps = <String, SwaggerSchema>{...templateSource.properties}
@@ -455,10 +486,16 @@ GenericWrapperAnalysis analyzeGenericWrappers({
     }
 
     visiting.remove(key);
+    final isFieldNullable = !template.config.isList &&
+        !template.isGenericFieldNullable &&
+        (!schema.required.contains(template.config.genericField) ||
+            fieldProp.isNullable == true ||
+            fieldProp.shouldBeNullable == true);
     final ref = GenericTypeRef(
       wrapperName: wrapperName,
       isList: template.config.isList,
       arg: arg,
+      isArgNullable: isFieldNullable,
     );
     schemaToGenericType[key] = ref;
     validatedNameToGenericType[getValidatedClassName(key)] = ref;

@@ -6,14 +6,18 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:recase/recase.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/codebase_migrator.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/migration_model.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/schema_deduplicator.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/swagger_models_generator.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/v3/swagger_models_generator_v3.dart';
 import 'package:swagger_dart_code_generator/src/extensions/file_name_extensions.dart';
+import 'package:swagger_dart_code_generator/src/extensions/string_extension.dart';
 import 'package:swagger_dart_code_generator/src/extensions/yaml_extensions.dart';
 import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
 import 'package:swagger_dart_code_generator/src/swagger_code_generator.dart';
+import 'package:swagger_dart_code_generator/src/swagger_models/responses/swagger_schema.dart';
 import 'package:swagger_dart_code_generator/src/swagger_models/swagger_root.dart';
 import 'package:universal_io/io.dart';
 import 'package:yaml/yaml.dart';
@@ -466,6 +470,8 @@ class SwaggerDartCodeGenerator implements Builder {
     }
 
     _runAutoMigrationIfEnabled(
+      root: normalizedRoot,
+      allEnums: allEnums,
       normalization: normalization,
       wrappers: wrappers,
       fileNameWithoutExtension: fileNameWithoutExtension,
@@ -691,6 +697,8 @@ $dateToJson
     }
 
     _runAutoMigrationIfEnabled(
+      root: root,
+      allEnums: allEnums,
       normalization: normalization,
       wrappers: wrappers,
       fileNameWithoutExtension: fileNameWithoutExtension,
@@ -699,6 +707,8 @@ $dateToJson
   }
 
   void _runAutoMigrationIfEnabled({
+    required SwaggerRoot root,
+    required List<EnumModel> allEnums,
     required SchemaNormalizationResult normalization,
     required GenericWrapperAnalysis wrappers,
     required String fileNameWithoutExtension,
@@ -743,11 +753,110 @@ $dateToJson
         ? wrappers.validatedNameToGenericType
         : const <String, GenericTypeRef>{};
 
+    final enumValueRenames = <String, Map<String, String>>{};
+    for (final enumModel in allEnums) {
+      final escaped = enumModel.collectEscapedValueRenames();
+      if (escaped.isNotEmpty) {
+        enumValueRenames[enumModel.name] = escaped;
+      }
+    }
+    enumRenames.forEach((oldName, newName) {
+      final canonical = enumValueRenames[newName];
+      if (canonical != null) {
+        enumValueRenames[oldName] = canonical;
+      }
+    });
+
+    final modelFieldRenames = <String, Map<String, String>>{};
+    final modelPropertyTypes = <String, Map<String, String>>{};
+    final allSchemas = <String, SwaggerSchema>{
+      ...root.definitions,
+      ...?root.components?.schemas,
+    };
+    final reachableKeys = helper.shouldPruneUnusedSchemas
+        ? helper.getReachableSchemas(root).schemaKeys
+        : null;
+
+    SwaggerSchema unwrapSchema(SwaggerSchema s) {
+      var cur = s.unwrappedNullableUnion ?? s;
+      if (!cur.hasRef && cur.allOf.length == 1 && cur.allOf.first.hasRef) {
+        cur = cur.allOf.first;
+      }
+      return cur;
+    }
+
+    allSchemas.forEach((key, schema) {
+      if (reachableKeys != null && !reachableKeys.contains(key)) {
+        return;
+      }
+      final className =
+          '${helper.getValidatedClassName(key)}${options.modelPostfix}';
+      final props = <String, SwaggerSchema>{...schema.properties};
+      for (final sub in schema.allOf) {
+        props.addAll(sub.properties);
+      }
+      if (props.isEmpty) {
+        return;
+      }
+      final fieldRenames = <String, String>{};
+      final propTypes = <String, String>{};
+      props.forEach((rawPropKey, propSchema) {
+        final dartName = SwaggerModelsGenerator.getValidatedParameterName(
+          rawPropKey,
+        ).asParameterName();
+        String? unprefixed;
+        if (dartName.startsWith('\$') && dartName.length > 1) {
+          unprefixed = dartName.substring(1);
+          if (!unprefixed.startsWith('\$')) {
+            fieldRenames[unprefixed] = dartName;
+          }
+        }
+        var target = unwrapSchema(propSchema);
+        if (target.type == 'array' && target.items != null) {
+          target = unwrapSchema(target.items!);
+        }
+        if (target.hasRef) {
+          final rawRef = target.ref.getUnformattedRef();
+          final validatedRef = helper.getValidatedClassName(rawRef);
+          final targetType = enumValueRenames.containsKey(validatedRef) ||
+                  allEnums.any((e) => e.name == validatedRef)
+              ? validatedRef
+              : '$validatedRef${options.modelPostfix}';
+          propTypes[dartName] = targetType;
+          if (unprefixed != null) {
+            propTypes[unprefixed] = targetType;
+          }
+        }
+      });
+      if (fieldRenames.isNotEmpty) {
+        modelFieldRenames[className] = fieldRenames;
+      }
+      if (propTypes.isNotEmpty) {
+        modelPropertyTypes[className] = propTypes;
+      }
+    });
+    modelRenames.forEach((oldName, newName) {
+      final fRenames = modelFieldRenames[newName];
+      if (fRenames != null) {
+        modelFieldRenames[oldName] = fRenames;
+      }
+      final pTypes = modelPropertyTypes[newName];
+      if (pTypes != null) {
+        modelPropertyTypes[oldName] = pTypes;
+      }
+    });
+
     final widenedNullableFields = <String, Set<String>>{};
     normalization.widenedNullableFields.forEach((key, fields) {
       final className =
           '${helper.getValidatedClassName(key)}${options.modelPostfix}';
       widenedNullableFields[className] = fields;
+    });
+    modelRenames.forEach((oldName, newName) {
+      final wFields = widenedNullableFields[newName];
+      if (wFields != null) {
+        widenedNullableFields[oldName] = wFields;
+      }
     });
 
     String joinOut(String fileName) =>
@@ -777,6 +886,9 @@ $dateToJson
       enumHelperRenames: enumHelperRenames,
       genericWrapperTypes: genericWrapperTypes,
       genericWrapperRefs: genericWrapperRefs,
+      enumValueRenames: enumValueRenames,
+      modelFieldRenames: modelFieldRenames,
+      modelPropertyTypes: modelPropertyTypes,
       widenedNullableFields: widenedNullableFields,
       targetGeneratedFilePaths: targetGeneratedFilePaths,
       importUriReplacements: importUriReplacements,

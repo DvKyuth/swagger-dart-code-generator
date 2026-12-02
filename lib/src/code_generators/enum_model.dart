@@ -26,6 +26,39 @@ class EnumModel {
     required this.enumNames,
   });
 
+  /// Returns a map from unescaped enum value identifier (e.g. `name`) to its
+  /// `$`-escaped identifier (e.g. `$name`) for all values in this enum that
+  /// required `$`-escaping.
+  Map<String, String> collectEscapedValueRenames() {
+    final renames = <String, String>{};
+    final allFieldNames = <String>{};
+    final plainNames = <String>{};
+
+    for (var i = 0; i < values.length; i++) {
+      final value = values[i];
+      final rawName = i < enumNames.length ? enumNames[i] : value;
+      final validated = getValidatedEnumFieldName(
+        rawName,
+        value,
+        isInteger,
+        allFieldNames,
+      );
+      final ident = validated.substring(0, validated.indexOf('('));
+      allFieldNames.add(ident.lower);
+
+      if (ident.startsWith('\$') && ident.length > 1) {
+        final unprefixed = ident.substring(1);
+        if (!unprefixed.startsWith('\$') && !plainNames.contains(unprefixed)) {
+          renames[unprefixed] = ident;
+        }
+      } else {
+        plainNames.add(ident);
+      }
+    }
+
+    return renames;
+  }
+
   @override
   String toString() => _getEnumContent();
 
