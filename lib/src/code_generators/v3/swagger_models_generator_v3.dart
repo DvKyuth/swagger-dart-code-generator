@@ -1,4 +1,5 @@
 import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_models_generator.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/v2/swagger_models_generator_v2.dart';
 import 'package:swagger_dart_code_generator/src/extensions/string_extension.dart';
@@ -13,6 +14,8 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
     required SwaggerRoot root,
     required String fileName,
     required List<EnumModel> allEnums,
+    GenericWrapperAnalysis? genericWrappers,
+    Map<String, String> dedupTypedefs = const {},
   }) {
     final reachable = shouldPruneUnusedSchemas
         ? getReachableSchemas(root)
@@ -73,6 +76,8 @@ class SwaggerModelsGeneratorV3 extends SwaggerModelsGenerator {
       classes: distinctClasses,
       generateEnumsMethods: true,
       allEnums: allEnums,
+      genericWrappers: genericWrappers,
+      dedupTypedefs: dedupTypedefs,
     );
   }
 

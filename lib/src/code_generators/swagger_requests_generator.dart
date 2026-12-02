@@ -2,6 +2,7 @@ import 'package:code_builder/code_builder.dart';
 import 'package:collection/collection.dart';
 import 'package:recase/recase.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_generator_base.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_models_generator.dart';
 import 'package:swagger_dart_code_generator/src/exception_words.dart';
@@ -43,8 +44,13 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
   Set<String> _cachedEnumSchemaRefs = const {};
   Set<String> _cachedNonClassModelTypes = const {};
   Set<String> _cachedScalarTypes = const {};
+  GenericWrapperAnalysis _cachedGenericWrappers = GenericWrapperAnalysis.empty;
 
-  void _initCaches(SwaggerRoot root) {
+  void _initCaches(
+    SwaggerRoot root, {
+    List<EnumModel> allEnums = const [],
+    GenericWrapperAnalysis? genericWrappers,
+  }) {
     _cachedSchemaDefinitions = <String, SwaggerSchema>{
       ...root.definitions,
       ...?root.components?.schemas,
@@ -94,6 +100,14 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     _cachedEnumSchemaRefs = enumRefs;
     _cachedNonClassModelTypes = nonClassTypes;
     _cachedScalarTypes = options.scalars.values.map((s) => s.type).toSet();
+    _cachedGenericWrappers =
+        genericWrappers ??
+        analyzeGenericWrappers(
+          root: root,
+          options: options,
+          getValidatedClassName: getValidatedClassName,
+          enumNames: allEnums.map((e) => e.name).toSet(),
+        );
   }
 
   String generate({
@@ -101,8 +115,13 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     required String className,
     required String fileName,
     required List<EnumModel> allEnums,
+    GenericWrapperAnalysis? genericWrappers,
   }) {
-    _initCaches(swaggerRoot);
+    _initCaches(
+      swaggerRoot,
+      allEnums: allEnums,
+      genericWrappers: genericWrappers,
+    );
     final service = _generateService(
       swaggerRoot,
       allEnums,
@@ -354,18 +373,25 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
       overwrittenResponses: overwrittenResponses,
     );
 
+    final returnGenericType = resolveWrapperOrNull(
+      returnTypeName,
+      _cachedGenericWrappers,
+    );
+    final effectiveReturnTypeName =
+        returnGenericType?.toDartType() ?? returnTypeName;
+
     final String returns;
 
     if (options.customReturnType.isNotEmpty) {
-      final innerResponseType = returnTypeName.isEmpty
+      final innerResponseType = effectiveReturnTypeName.isEmpty
           ? 'dynamic'
-          : returnTypeName;
+          : effectiveReturnTypeName;
 
       returns = '${options.customReturnType}<$innerResponseType>';
     } else {
-      returns = returnTypeName.isEmpty
+      returns = effectiveReturnTypeName.isEmpty
           ? kFutureResponse
-          : returnTypeName.asFutureResponse();
+          : effectiveReturnTypeName.asFutureResponse();
     }
 
     final isSwagger2Multipart = _isSwagger2Multipart(
@@ -444,6 +470,7 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
       allModels,
       swaggerRequest.deprecated,
       jsonEncodedParts: jsonEncodedParts,
+      returnGenericType: returnGenericType,
     );
     final result = <Method>[publicMethod, privateMethod];
 
@@ -627,6 +654,7 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
         normalized.startsWith('List<') ||
         normalized.startsWith('Stream<') ||
         normalized.startsWith('enums.') ||
+        normalized.contains('<') ||
         _cachedScalarTypes.contains(normalized) ||
         _cachedNonClassModelTypes.contains(normalized)) {
       return false;
@@ -708,6 +736,7 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     List<String> allModels,
     bool isDeprecated, {
     Set<String> jsonEncodedParts = const {},
+    GenericTypeRef? returnGenericType,
   }) {
     final parameters = method.optionalParameters.map(
       (p) => p.copyWith(annotations: []),
@@ -725,6 +754,7 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
           method.name!,
           allModels,
           jsonEncodedParts: jsonEncodedParts,
+          returnGenericType: returnGenericType,
         ),
     );
   }
@@ -734,6 +764,7 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
     String publicMethodName,
     List<String> allModels, {
     Set<String> jsonEncodedParts = const {},
+    GenericTypeRef? returnGenericType,
   }) {
     final parametersListString = parameters
         .map((p) {
@@ -788,10 +819,24 @@ class SwaggerRequestsGenerator extends SwaggerGeneratorBase {
         .join(', ');
 
     final allModelsBuffer = StringBuffer();
+    final seenRegistrations = <String>{};
+
+    if (returnGenericType != null) {
+      final regLines = <String>[];
+      returnGenericType.collectRegistrations(regLines, seenRegistrations);
+      for (final line in regLines) {
+        allModelsBuffer.writeln(line);
+      }
+    }
 
     for (final model in allModels.toSet()) {
       final validatedName = getValidatedClassName(model);
-      if (_isValidModelName(validatedName)) {
+      if (resolveWrapperOrNull(validatedName, _cachedGenericWrappers) != null ||
+          resolveWrapperOrNull(model, _cachedGenericWrappers) != null) {
+        continue;
+      }
+      if (_isValidModelName(validatedName) &&
+          seenRegistrations.add('model:$validatedName')) {
         allModelsBuffer.writeln(
           'generatedMapping.putIfAbsent($validatedName, () => $validatedName.fromJsonFactory);',
         );

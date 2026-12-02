@@ -2,6 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:recase/recase.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/constants.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_generator_base.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_requests_generator.dart';
 import 'package:swagger_dart_code_generator/src/exception_words.dart';
@@ -29,6 +30,8 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     required SwaggerRoot root,
     required String fileName,
     required List<EnumModel> allEnums,
+    GenericWrapperAnalysis? genericWrappers,
+    Map<String, String> dedupTypedefs = const {},
   });
 
   List<String> getAllListEnumNames(SwaggerRoot root);
@@ -302,6 +305,8 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     required Map<String, SwaggerSchema> classes,
     required List<EnumModel> allEnums,
     required bool generateEnumsMethods,
+    GenericWrapperAnalysis? genericWrappers,
+    Map<String, String> dedupTypedefs = const {},
   }) {
     final converters = generateJsonConverters();
     final allEnumsString = generateEnumsMethods
@@ -315,13 +320,30 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     final allEnumNamesSet = allEnumNamesList.toSet();
     final basicTypesMap = generateBasicTypesMapFromSchemas(root);
 
+    final effectiveWrappers =
+        genericWrappers ??
+        analyzeGenericWrappers(
+          root: root,
+          options: options,
+          getValidatedClassName: getValidatedClassName,
+          enumNames: allEnumNamesSet,
+        );
+
+    if (!effectiveWrappers.isEmpty) {
+      classes.removeWhere(
+        (key, _) =>
+            effectiveWrappers.schemaToGenericType.containsKey(key) ||
+            effectiveWrappers.validatedNameToGenericType.containsKey(key),
+      );
+    }
+
     final classesFromResponses = getClassesFromResponses(root);
     classes.addAll(classesFromResponses);
 
     final classesFromInnerClasses = getClassesFromInnerClasses(classes);
     classes.addAll(classesFromInnerClasses);
 
-    if (classes.isEmpty) {
+    if (classes.isEmpty && effectiveWrappers.templates.isEmpty) {
       return allEnumsString;
     }
 
@@ -356,6 +378,37 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
       resultsBuffer.write(generated);
     }
 
+    for (final template in effectiveWrappers.templates.values) {
+      final generatedWrapper = _generateGenericWrapperClass(
+        root: root,
+        template: template,
+        schemas: classes,
+        allEnumNames: allEnumNamesList,
+        allEnumListNames: allEnumListNames,
+        allClasses: classes,
+        basicTypesMap: basicTypesMap,
+        allEnumNamesSet: allEnumNamesSet,
+      );
+      if (!isFirst) {
+        resultsBuffer.write('\n');
+      }
+      isFirst = false;
+      resultsBuffer.write(generatedWrapper);
+    }
+
+    if (options.emitDedupTypedefs && dedupTypedefs.isNotEmpty) {
+      for (final entry in dedupTypedefs.entries) {
+        final aliasName = getValidatedClassName(entry.key);
+        final canonicalName = getValidatedClassName(entry.value);
+        if (aliasName != canonicalName &&
+            !effectiveWrappers.validatedNameToGenericType.containsKey(
+              aliasName,
+            )) {
+          resultsBuffer.writeln('typedef $aliasName = $canonicalName;');
+        }
+      }
+    }
+
     var results = resultsBuffer.toString();
 
     if (allEnumListNames.isNotEmpty) {
@@ -369,6 +422,162 @@ abstract class SwaggerModelsGenerator extends SwaggerGeneratorBase {
     }
 
     return '$converters$results$allEnumsString';
+  }
+
+  String _generateGenericWrapperClass({
+    required SwaggerRoot root,
+    required GenericWrapperTemplate template,
+    required Map<String, SwaggerSchema> schemas,
+    required List<String> allEnumNames,
+    required List<String> allEnumListNames,
+    required Map<String, SwaggerSchema> allClasses,
+    required Map<String, String> basicTypesMap,
+    required Set<String> allEnumNamesSet,
+  }) {
+    final className = getValidatedClassName(template.config.name);
+    final outerProps = template.outerSchema.properties;
+    final outerRequired = template.outerSchema.required;
+    final genericJsonName = template.config.genericField;
+    final genericFieldName = getValidatedParameterName(genericJsonName);
+    final isGenericNullable = template.isGenericFieldNullable;
+    final genericDartType = template.config.isList
+        ? (isGenericNullable ? 'List<T>?' : 'List<T>')
+        : (isGenericNullable ? 'T?' : 'T');
+
+    final ctorBuffer = StringBuffer('{\n');
+    for (final entry in outerProps.entries) {
+      final fieldName = getValidatedParameterName(entry.key);
+      final isNullableProp =
+          entry.value.isNullable == true ||
+          entry.value.shouldBeNullable ||
+          !outerRequired.contains(entry.key);
+      if (!isNullableProp) {
+        ctorBuffer.writeln('\t\trequired this.$fieldName,');
+      } else {
+        ctorBuffer.writeln('\t\tthis.$fieldName,');
+      }
+    }
+    if (!isGenericNullable) {
+      ctorBuffer.writeln('\t\trequired this.$genericFieldName,');
+    } else {
+      ctorBuffer.writeln('\t\tthis.$genericFieldName,');
+    }
+    ctorBuffer.write('\t}');
+
+    final outerGeneratedProps = outerProps.isEmpty
+        ? ''
+        : generatePropertiesContent(
+            root,
+            outerProps,
+            schemas,
+            className,
+            options.defaultValuesMap,
+            options.classesWithNullabeLists,
+            allEnumNames,
+            allEnumListNames,
+            outerRequired,
+            allClasses,
+            basicTypesMap: basicTypesMap,
+            allEnumNamesSet: allEnumNamesSet,
+          );
+
+    final genericProp =
+        '''
+\t@JsonKey(name: '$genericJsonName')
+\tfinal $genericDartType $genericFieldName;
+''';
+    final allGeneratedProps = '$outerGeneratedProps$genericProp';
+
+    final hasToJson =
+        options.generateToJsonFor.isEmpty ||
+        options.generateToJsonFor.contains(className);
+
+    final toJsonBlock = hasToJson
+        ? '''
+\tMap<String, dynamic> toJson(Object? Function(T value) toJsonT) =>
+\t\t\t_\$${className}ToJson(this, toJsonT);
+'''
+        : '';
+
+    final createToJson = hasToJson ? '' : ', createToJson: false';
+
+    final toStringBlock = options.overrideToString && hasToJson
+        ? '''
+\t@override
+\tString toString() => jsonEncode(toJson((v) => v));
+'''
+        : '';
+
+    final equalsBlock = options.overrideEqualsAndHashcode
+        ? _generateGenericEqualsAndHash(className, allGeneratedProps)
+        : '';
+
+    return '''
+@JsonSerializable(explicitToJson: true, genericArgumentFactories: true $createToJson)
+class $className<T> {
+\tconst $className($ctorBuffer);
+
+\tfactory $className.fromJson(
+\t\tMap<String, dynamic> json,
+\t\tT Function(Object? json) fromJsonT,
+\t) => _\$${className}FromJson(json, fromJsonT);
+
+$toJsonBlock
+$allGeneratedProps
+$toStringBlock
+$equalsBlock
+}
+''';
+  }
+
+  String _generateGenericEqualsAndHash(
+    String className,
+    String generatedProps,
+  ) {
+    final matches = _generatedFieldRegex.allMatches(generatedProps).toList();
+    if (matches.isEmpty) {
+      return '';
+    }
+    final fields = matches
+        .map((m) => (type: m.group(1)!, name: m.group(2)!))
+        .toList();
+
+    final eqParts = fields
+        .map((f) {
+          if (f.type.startsWith('List<') ||
+              f.type.startsWith('Map<') ||
+              f.type.startsWith('Set<')) {
+            return 'const DeepCollectionEquality().equals(other.${f.name}, ${f.name})';
+          }
+          return '(identical(other.${f.name}, ${f.name}) || other.${f.name} == ${f.name})';
+        })
+        .join(' && ');
+
+    final hashParts = fields.map((f) {
+      if (f.type.startsWith('List<') ||
+          f.type.startsWith('Map<') ||
+          f.type.startsWith('Set<')) {
+        return 'const DeepCollectionEquality().hash(${f.name})';
+      }
+      return f.name;
+    }).toList();
+
+    final hashExpr = hashParts.length == 1
+        ? '${hashParts.first}.hashCode'
+        : 'Object.hashAll([${hashParts.join(', ')}])';
+
+    return '''
+\t@override
+\tbool operator ==(Object other) {
+\t\treturn identical(this, other) ||
+\t\t\t(other.runtimeType == runtimeType &&
+\t\t\t\tother is $className<T> &&
+\t\t\t\t$eqParts);
+\t}
+
+\t@override
+\tint get hashCode => $hashExpr;
+''';
   }
 
   static String getValidatedParameterName(String parameterName) {

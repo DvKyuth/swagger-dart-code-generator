@@ -14,7 +14,10 @@ class SwaggerAdditionsGenerator extends SwaggerGeneratorBase {
   static const mappingVariableName = 'generatedMapping';
 
   ///Generates index.dart for all generated services
-  String generateIndexes(List<String> fileNames) {
+  String generateIndexes(
+    List<String> fileNames, {
+    List<String> extraExports = const [],
+  }) {
     final importsList = fileNames
         .map((key) {
           final actualFileName = getFileNameBase(key);
@@ -23,6 +26,7 @@ class SwaggerAdditionsGenerator extends SwaggerGeneratorBase {
 
           return 'export \'$baseName.swagger.dart\' show $className;';
         })
+        .followedBy(extraExports)
         .toSet()
         .toList();
 
@@ -46,17 +50,25 @@ class SwaggerAdditionsGenerator extends SwaggerGeneratorBase {
     bool? hasModelsFile,
     bool needsJsonEncode = false,
     bool needsTypedData = false,
+    String? modelsFileName,
+    String? enumsFileName,
   }) {
     final result = StringBuffer();
     final shouldLinkSeparateModels =
         separateModels && (hasModelsFile ?? hasModels);
+    final effectiveModelsName = modelsFileName ?? swaggerFileName;
+    final effectiveEnumsName = enumsFileName ?? swaggerFileName;
 
     final chopperPartImport = buildOnlyModels
         ? ''
         : "part '$swaggerFileName.swagger.chopper.dart';";
 
     final overridenImports = options.overridenModels
-        .where((e) => e.fileName == swaggerFileName)
+        .where(
+          (e) =>
+              e.fileName == swaggerFileName ||
+              e.fileName == effectiveModelsName,
+        )
         .map((e) => "import '${e.importUrl}';")
         .toSet();
 
@@ -69,11 +81,11 @@ import 'package:http/http.dart' show MultipartFile;
 import 'package:chopper/chopper.dart' as chopper;''';
 
     final enumsImport = hasEnums
-        ? "import '$swaggerFileName.enums.swagger.dart' as enums;"
+        ? "import '$effectiveEnumsName.enums.swagger.dart' as enums;"
         : '';
 
     final enumsExport = hasEnums
-        ? "export '$swaggerFileName.enums.swagger.dart';"
+        ? "export '$effectiveEnumsName.enums.swagger.dart';"
         : '';
 
     result.writeln('// ignore_for_file: type=lint');
@@ -93,7 +105,7 @@ import 'package:chopper/chopper.dart' as chopper;''';
     }
 
     if (shouldLinkSeparateModels) {
-      result.writeln("import '$swaggerFileName.models.swagger.dart';");
+      result.writeln("import '$effectiveModelsName.models.swagger.dart';");
     }
 
     for (final importLine in overridenImports) {
@@ -234,6 +246,10 @@ class \$JsonSerializableConverter extends chopper.JsonConverter {
     }
 
     final jsonRes = await super.convertResponse(response);
+    if (\$jsonDecoder.factories.containsKey(ResultType)) {
+      return jsonRes.copyWith<ResultType>(
+          body: \$jsonDecoder.decode<ResultType>(jsonRes.body) as ResultType);
+    }
     return jsonRes.copyWith<ResultType>(
         body: \$jsonDecoder.decode<Item>(jsonRes.body) as ResultType);
   }

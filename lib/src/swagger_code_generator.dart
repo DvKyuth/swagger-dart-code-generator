@@ -1,4 +1,6 @@
 import 'package:swagger_dart_code_generator/src/code_generators/enum_model.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/schema_deduplicator.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_additions_generator.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_enums_generator.dart';
 import 'package:swagger_dart_code_generator/src/code_generators/swagger_models_generator.dart';
@@ -16,8 +18,32 @@ class SwaggerCodeGenerator {
     return openApi != null ? 3 : 2;
   }
 
-  String generateIndexes(List<String> fileNames, GeneratorOptions options) =>
-      _getSwaggerAdditionsGenerator(options).generateIndexes(fileNames);
+  SchemaNormalizationResult normalizeRoot(
+    SwaggerRoot root,
+    GeneratorOptions options,
+  ) => normalizeSchemas(root, options);
+
+  GenericWrapperAnalysis analyzeWrappers({
+    required SwaggerRoot root,
+    required GeneratorOptions options,
+    required List<EnumModel> allEnums,
+  }) {
+    final modelsGen = _getSwaggerModelsGenerator(root, options);
+    return analyzeGenericWrappers(
+      root: root,
+      options: options,
+      getValidatedClassName: modelsGen.getValidatedClassName,
+      enumNames: allEnums.map((e) => e.name).toSet(),
+    );
+  }
+
+  String generateIndexes(
+    List<String> fileNames,
+    GeneratorOptions options, {
+    List<String> extraExports = const [],
+  }) => _getSwaggerAdditionsGenerator(
+    options,
+  ).generateIndexes(fileNames, extraExports: extraExports);
 
   String generateConverterMappings(bool hasModels, GeneratorOptions options) =>
       _getSwaggerAdditionsGenerator(
@@ -34,6 +60,8 @@ class SwaggerCodeGenerator {
     bool? hasModelsFile,
     bool needsJsonEncode = false,
     bool needsTypedData = false,
+    String? modelsFileName,
+    String? enumsFileName,
   }) => _getSwaggerAdditionsGenerator(options).generateImportsContent(
     swaggerFileName,
     hasModels,
@@ -43,6 +71,8 @@ class SwaggerCodeGenerator {
     hasModelsFile: hasModelsFile,
     needsJsonEncode: needsJsonEncode,
     needsTypedData: needsTypedData,
+    modelsFileName: modelsFileName,
+    enumsFileName: enumsFileName,
   );
 
   List<EnumModel> generateAllEnums({
@@ -58,33 +88,43 @@ class SwaggerCodeGenerator {
     SwaggerRoot root,
     String fileName,
     List<EnumModel> allEnums,
-    GeneratorOptions options,
-  ) => _getSwaggerEnumsGenerator(
-    root,
-    options,
-  ).generate(root: root, fileName: fileName, allEnums: allEnums);
+    GeneratorOptions options, {
+    Map<String, String> enumAliases = const {},
+  }) => _getSwaggerEnumsGenerator(root, options).generate(
+    root: root,
+    fileName: fileName,
+    allEnums: allEnums,
+    enumAliases: enumAliases,
+  );
 
   String generateModels(
     SwaggerRoot root,
     String fileName,
     GeneratorOptions options,
-    List<EnumModel> allEnums,
-  ) => _getSwaggerModelsGenerator(
-    root,
-    options,
-  ).generate(root: root, fileName: fileName, allEnums: allEnums);
+    List<EnumModel> allEnums, {
+    GenericWrapperAnalysis? genericWrappers,
+    Map<String, String> dedupTypedefs = const {},
+  }) => _getSwaggerModelsGenerator(root, options).generate(
+    root: root,
+    fileName: fileName,
+    allEnums: allEnums,
+    genericWrappers: genericWrappers,
+    dedupTypedefs: dedupTypedefs,
+  );
 
   String generateRequests(
     SwaggerRoot root,
     String className,
     String fileName,
     GeneratorOptions options,
-    List<EnumModel> allEnums,
-  ) => _getSwaggerRequestsGenerator(root, options).generate(
+    List<EnumModel> allEnums, {
+    GenericWrapperAnalysis? genericWrappers,
+  }) => _getSwaggerRequestsGenerator(root, options).generate(
     swaggerRoot: root,
     className: className,
     fileName: fileName,
     allEnums: allEnums,
+    genericWrappers: genericWrappers,
   );
 
   String generateCustomJsonConverter(

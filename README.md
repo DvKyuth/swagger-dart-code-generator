@@ -117,6 +117,13 @@ targets:
 | `generate_to_json_for` | `[]` | `false` | List of model names that should generate `toJson` helpers. |
 | `scalars` | `{}` | `false` | Map of custom scalar types for string formats. See [Scalars Implementation](#scalars-implementation). |
 | `prune_unused_models` | `null` | `false` | When `null` (default), unused schemas and enums are automatically pruned whenever `include_paths` or `exclude_paths` is set. Set to `true` to always prune unreferenced models, or `false` to disable pruning. |
+| `deduplicate_prefixes` | `[]` | `false` | Service prefixes to strip when deduplicating structurally identical or compatible schemas (e.g. `['Express', 'Driver', 'Food']`). |
+| `schema_aliases` | `{}` | `false` | Regex-to-canonical-name mapping rules for explicit schema aliasing. |
+| `merge_compatible_models` | `false` | `false` | When `true`, same-base-name schemas with identical matched-field types and non-breaking extra fields are merged into one model with optional extra fields. |
+| `min_shared_fields_ratio` | `0.5` | `false` | Minimum shared-to-union field ratio required when `merge_compatible_models` is `true`. |
+| `emit_dedup_typedefs` | `false` | `false` | When `true`, emits `typedef Alias = Canonical;` for deduplicated schemas and enums. |
+| `generic_wrappers` | `[]` | `false` | List of generic wrapper templates (`name`, `pattern`, `generic_field`, `is_list`) to collapse monomorphized schemas into `@JsonSerializable(genericArgumentFactories: true)` classes. |
+| `services` | `{}` | `false` | Splits a single gateway spec into multiple Chopper service files (`<name>.swagger.dart` with `include_paths`/`exclude_paths`) sharing one pruned and deduplicated `.models.swagger.dart` and `.enums.swagger.dart` layer. |
 
 By default, [build](https://github.com/dart-lang/build) follows [Dart's package layout conventions](https://dart.dev/tools/pub/package-layout), so only certain directories are watched for inputs. If your specifications live outside `lib/`, include them in `sources`:
 

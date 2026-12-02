@@ -43,6 +43,13 @@ class GeneratorOptions {
     this.urlencodedFileType = 'Map<String, String>',
     this.generateFirstSucceedResponse = true,
     this.pruneUnusedModels,
+    this.deduplicatePrefixes = const [],
+    this.schemaAliases = const {},
+    this.mergeCompatibleModels = false,
+    this.minSharedFieldsRatio = 0.5,
+    this.emitDedupTypedefs = false,
+    this.genericWrappers = const [],
+    this.services = const {},
   });
 
   /// Build options from a JSON map.
@@ -90,6 +97,119 @@ class GeneratorOptions {
   final List<String> importPaths;
   final String customReturnType;
   final List<String> excludePaths;
+  final List<String> deduplicatePrefixes;
+  final Map<String, String> schemaAliases;
+  final bool mergeCompatibleModels;
+  final double minSharedFieldsRatio;
+  final bool emitDedupTypedefs;
+  @JsonKey(fromJson: _genericWrappersFromJson, toJson: _genericWrappersToJson)
+  final List<GenericWrapperConfig> genericWrappers;
+  @JsonKey(fromJson: _servicesFromJson, toJson: _servicesToJson)
+  final Map<String, ServiceGroupConfig> services;
+
+  /// Creates a copy of this options instance with selected fields replaced.
+  GeneratorOptions copyWith({
+    bool? withBaseUrl,
+    bool? addBasePathToRequests,
+    bool? withConverter,
+    bool? ignoreHeaders,
+    bool? separateModels,
+    List<String>? classesWithNullabeLists,
+    bool? buildOnlyModels,
+    List<DefaultValueMap>? defaultValuesMap,
+    List<DefaultHeaderValueMap>? defaultHeaderValuesMap,
+    List<ResponseOverrideValueMap>? responseOverrideValueMap,
+    String? inputFolder,
+    String? outputFolder,
+    bool? enumsCaseSensitive,
+    bool? useRequiredAttributeForHeaders,
+    bool? usePathForRequestNames,
+    bool? includeIfNull,
+    String? modelPostfix,
+    String? customReturnType,
+    List<String>? includePaths,
+    List<String>? importPaths,
+    List<String>? excludePaths,
+    List<InputUrl>? inputUrls,
+    List<String>? nullableModels,
+    List<String>? cutFromModelNames,
+    List<String>? additionalHeaders,
+    bool? overrideEqualsAndHashcode,
+    bool? overrideToString,
+    int? pageWidth,
+    Map<String, CustomScalar>? scalars,
+    List<OverridenModelsItem>? overridenModels,
+    List<String>? generateToJsonFor,
+    bool? includeNullQueryVars,
+    String? multipartFileType,
+    String? binaryFileType,
+    String? urlencodedFileType,
+    bool? generateFirstSucceedResponse,
+    bool? pruneUnusedModels,
+    List<String>? deduplicatePrefixes,
+    Map<String, String>? schemaAliases,
+    bool? mergeCompatibleModels,
+    double? minSharedFieldsRatio,
+    bool? emitDedupTypedefs,
+    List<GenericWrapperConfig>? genericWrappers,
+    Map<String, ServiceGroupConfig>? services,
+  }) {
+    return GeneratorOptions(
+      withBaseUrl: withBaseUrl ?? this.withBaseUrl,
+      addBasePathToRequests:
+          addBasePathToRequests ?? this.addBasePathToRequests,
+      withConverter: withConverter ?? this.withConverter,
+      ignoreHeaders: ignoreHeaders ?? this.ignoreHeaders,
+      separateModels: separateModels ?? this.separateModels,
+      classesWithNullabeLists:
+          classesWithNullabeLists ?? this.classesWithNullabeLists,
+      buildOnlyModels: buildOnlyModels ?? this.buildOnlyModels,
+      defaultValuesMap: defaultValuesMap ?? this.defaultValuesMap,
+      defaultHeaderValuesMap:
+          defaultHeaderValuesMap ?? this.defaultHeaderValuesMap,
+      responseOverrideValueMap:
+          responseOverrideValueMap ?? this.responseOverrideValueMap,
+      inputFolder: inputFolder ?? this.inputFolder,
+      outputFolder: outputFolder ?? this.outputFolder,
+      enumsCaseSensitive: enumsCaseSensitive ?? this.enumsCaseSensitive,
+      useRequiredAttributeForHeaders:
+          useRequiredAttributeForHeaders ?? this.useRequiredAttributeForHeaders,
+      usePathForRequestNames:
+          usePathForRequestNames ?? this.usePathForRequestNames,
+      includeIfNull: includeIfNull ?? this.includeIfNull,
+      modelPostfix: modelPostfix ?? this.modelPostfix,
+      customReturnType: customReturnType ?? this.customReturnType,
+      includePaths: includePaths ?? this.includePaths,
+      importPaths: importPaths ?? this.importPaths,
+      excludePaths: excludePaths ?? this.excludePaths,
+      inputUrls: inputUrls ?? this.inputUrls,
+      nullableModels: nullableModels ?? this.nullableModels,
+      cutFromModelNames: cutFromModelNames ?? this.cutFromModelNames,
+      additionalHeaders: additionalHeaders ?? this.additionalHeaders,
+      overrideEqualsAndHashcode:
+          overrideEqualsAndHashcode ?? this.overrideEqualsAndHashcode,
+      overrideToString: overrideToString ?? this.overrideToString,
+      pageWidth: pageWidth ?? this.pageWidth,
+      scalars: scalars ?? this.scalars,
+      overridenModels: overridenModels ?? this.overridenModels,
+      generateToJsonFor: generateToJsonFor ?? this.generateToJsonFor,
+      includeNullQueryVars: includeNullQueryVars ?? this.includeNullQueryVars,
+      multipartFileType: multipartFileType ?? this.multipartFileType,
+      binaryFileType: binaryFileType ?? this.binaryFileType,
+      urlencodedFileType: urlencodedFileType ?? this.urlencodedFileType,
+      generateFirstSucceedResponse:
+          generateFirstSucceedResponse ?? this.generateFirstSucceedResponse,
+      pruneUnusedModels: pruneUnusedModels ?? this.pruneUnusedModels,
+      deduplicatePrefixes: deduplicatePrefixes ?? this.deduplicatePrefixes,
+      schemaAliases: schemaAliases ?? this.schemaAliases,
+      mergeCompatibleModels:
+          mergeCompatibleModels ?? this.mergeCompatibleModels,
+      minSharedFieldsRatio: minSharedFieldsRatio ?? this.minSharedFieldsRatio,
+      emitDedupTypedefs: emitDedupTypedefs ?? this.emitDedupTypedefs,
+      genericWrappers: genericWrappers ?? this.genericWrappers,
+      services: services ?? this.services,
+    );
+  }
 
   /// Convert this options instance to JSON.
   Map<String, dynamic> toJson() => _$GeneratorOptionsToJson(this);
@@ -211,6 +331,99 @@ class CustomScalar {
 
   Map<String, dynamic> toJson() => _$CustomScalarToJson(this);
 }
+
+/// Configuration for collapsing monomorphized generic wrapper schemas (e.g. `ResponseOf<T>`).
+class GenericWrapperConfig {
+  const GenericWrapperConfig({
+    required this.name,
+    required this.pattern,
+    required this.genericField,
+    this.isList = false,
+  });
+
+  factory GenericWrapperConfig.fromJson(Map<dynamic, dynamic> json) {
+    return GenericWrapperConfig(
+      name: (json['name'] ?? '').toString(),
+      pattern: (json['pattern'] ?? '').toString(),
+      genericField: (json['generic_field'] ?? json['genericField'] ?? 'data')
+          .toString(),
+      isList: (json['is_list'] ?? json['isList'] ?? false) == true,
+    );
+  }
+
+  final String name;
+  final String pattern;
+  final String genericField;
+  final bool isList;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'pattern': pattern,
+    'generic_field': genericField,
+    'is_list': isList,
+  };
+}
+
+/// Configuration for splitting a gateway spec into a dedicated Chopper service.
+class ServiceGroupConfig {
+  const ServiceGroupConfig({
+    this.includePaths = const [],
+    this.excludePaths = const [],
+  });
+
+  factory ServiceGroupConfig.fromJson(Map<dynamic, dynamic> json) {
+    final rawInclude = json['include_paths'] ?? json['includePaths'];
+    final rawExclude = json['exclude_paths'] ?? json['excludePaths'];
+    return ServiceGroupConfig(
+      includePaths: rawInclude is List
+          ? rawInclude.map((e) => e.toString()).toList()
+          : const [],
+      excludePaths: rawExclude is List
+          ? rawExclude.map((e) => e.toString()).toList()
+          : const [],
+    );
+  }
+
+  final List<String> includePaths;
+  final List<String> excludePaths;
+
+  Map<String, dynamic> toJson() => {
+    'include_paths': includePaths,
+    'exclude_paths': excludePaths,
+  };
+}
+
+List<GenericWrapperConfig> _genericWrappersFromJson(Object? value) {
+  if (value is List) {
+    return value
+        .whereType<Map<dynamic, dynamic>>()
+        .map(GenericWrapperConfig.fromJson)
+        .where((w) => w.name.isNotEmpty && w.pattern.isNotEmpty)
+        .toList();
+  }
+  return const [];
+}
+
+List<Map<String, dynamic>> _genericWrappersToJson(
+  List<GenericWrapperConfig> wrappers,
+) => wrappers.map((w) => w.toJson()).toList();
+
+Map<String, ServiceGroupConfig> _servicesFromJson(Object? value) {
+  if (value is Map<dynamic, dynamic>) {
+    final result = <String, ServiceGroupConfig>{};
+    value.forEach((key, val) {
+      if (val is Map<dynamic, dynamic>) {
+        result[key.toString()] = ServiceGroupConfig.fromJson(val);
+      }
+    });
+    return result;
+  }
+  return const {};
+}
+
+Map<String, dynamic> _servicesToJson(
+  Map<String, ServiceGroupConfig> services,
+) => services.map((key, val) => MapEntry(key, val.toJson()));
 
 List<String> _cutFromModelNamesFromJson(Object? value) {
   if (value is List) {

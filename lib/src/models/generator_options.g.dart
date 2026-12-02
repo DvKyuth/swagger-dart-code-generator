@@ -121,6 +121,26 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
   generateFirstSucceedResponse:
       json['generate_first_succeed_response'] as bool? ?? true,
   pruneUnusedModels: json['prune_unused_models'] as bool?,
+  deduplicatePrefixes:
+      (json['deduplicate_prefixes'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      const [],
+  schemaAliases:
+      (json['schema_aliases'] as Map?)?.map(
+        (k, e) => MapEntry(k as String, e as String),
+      ) ??
+      const {},
+  mergeCompatibleModels: json['merge_compatible_models'] as bool? ?? false,
+  minSharedFieldsRatio:
+      (json['min_shared_fields_ratio'] as num?)?.toDouble() ?? 0.5,
+  emitDedupTypedefs: json['emit_dedup_typedefs'] as bool? ?? false,
+  genericWrappers: json['generic_wrappers'] == null
+      ? const []
+      : _genericWrappersFromJson(json['generic_wrappers']),
+  services: json['services'] == null
+      ? const {}
+      : _servicesFromJson(json['services']),
 );
 
 Map<String, dynamic> _$GeneratorOptionsToJson(
@@ -163,6 +183,13 @@ Map<String, dynamic> _$GeneratorOptionsToJson(
   'import_paths': instance.importPaths,
   'custom_return_type': instance.customReturnType,
   'exclude_paths': instance.excludePaths,
+  'deduplicate_prefixes': instance.deduplicatePrefixes,
+  'schema_aliases': instance.schemaAliases,
+  'merge_compatible_models': instance.mergeCompatibleModels,
+  'min_shared_fields_ratio': instance.minSharedFieldsRatio,
+  'emit_dedup_typedefs': instance.emitDedupTypedefs,
+  'generic_wrappers': _genericWrappersToJson(instance.genericWrappers),
+  'services': _servicesToJson(instance.services),
 };
 
 DefaultValueMap _$DefaultValueMapFromJson(Map json) => DefaultValueMap(

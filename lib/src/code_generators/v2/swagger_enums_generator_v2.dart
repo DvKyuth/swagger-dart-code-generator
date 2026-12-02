@@ -10,9 +10,18 @@ class SwaggerEnumsGeneratorV2 extends SwaggerEnumsGenerator {
     required SwaggerRoot root,
     required String fileName,
     required List<EnumModel> allEnums,
+    Map<String, String> enumAliases = const {},
   }) {
     final definitions = root.definitions;
 
-    return generateFromMap(root, fileName, definitions, {}, {}, allEnums);
+    return generateFromMap(
+      root,
+      fileName,
+      definitions,
+      {},
+      {},
+      allEnums,
+      enumAliases: enumAliases,
+    );
   }
 }

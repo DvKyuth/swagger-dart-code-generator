@@ -12,6 +12,7 @@ class SwaggerEnumsGeneratorV3 extends SwaggerEnumsGenerator {
     required SwaggerRoot root,
     required String fileName,
     required List<EnumModel> allEnums,
+    Map<String, String> enumAliases = const {},
   }) {
     final components = root.components;
     final schemas = components?.schemas;
@@ -30,6 +31,7 @@ class SwaggerEnumsGeneratorV3 extends SwaggerEnumsGenerator {
       responses ?? {},
       requestBodies,
       allEnums,
+      enumAliases: enumAliases,
     );
   }
 }

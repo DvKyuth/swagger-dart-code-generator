@@ -484,4 +484,157 @@ paths:
       expect(() => formatter.format(enumsCode), returnsNormally);
     },
   );
+
+  test(
+    'gateway pipeline deduplicates prefixes, collapses generic wrappers, and splits services cleanly',
+    () {
+      const gatewayYaml = '''
+openapi: 3.0.3
+info:
+  title: Gateway API
+  version: 1.0.0
+components:
+  schemas:
+    ExpressError:
+      type: object
+      properties:
+        message:
+          type: string
+    DriverError:
+      type: object
+      properties:
+        message:
+          type: string
+    ExpressCallDto:
+      type: object
+      properties:
+        id:
+          type: string
+    DriverJobDto:
+      type: object
+      properties:
+        id:
+          type: string
+    ResponseOfExpressCallDto:
+      type: object
+      required: [data]
+      properties:
+        errors:
+          type: array
+          nullable: true
+          items:
+            \$ref: '#/components/schemas/ExpressError'
+        data:
+          \$ref: '#/components/schemas/ExpressCallDto'
+    ResponseOfDriverJobDto:
+      type: object
+      required: [data]
+      properties:
+        errors:
+          type: array
+          nullable: true
+          items:
+            \$ref: '#/components/schemas/DriverError'
+        data:
+          \$ref: '#/components/schemas/DriverJobDto'
+paths:
+  /call/active:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                \$ref: '#/components/schemas/ResponseOfExpressCallDto'
+  /driver/jobs:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                \$ref: '#/components/schemas/ResponseOfDriverJobDto'
+''';
+
+      final baseOptions = GeneratorOptions(
+        inputFolder: 'lib/swaggers',
+        outputFolder: 'lib/generated',
+        separateModels: true,
+        deduplicatePrefixes: ['Express', 'Driver'],
+        mergeCompatibleModels: true,
+        genericWrappers: const [
+          GenericWrapperConfig(
+            name: 'ResponseOf',
+            pattern: r'^ResponseOf(.+)$',
+            genericField: 'data',
+          ),
+        ],
+      );
+
+      final yamlMap = loadYaml(gatewayYaml) as YamlMap;
+      final rawRoot = SwaggerRoot.fromJson(yamlMap.toMap());
+      final norm = codeGenerator.normalizeRoot(rawRoot, baseOptions);
+      final root = norm.root;
+      final allEnums = codeGenerator.generateAllEnums(
+        root: root,
+        fileName: 'gateway',
+        options: baseOptions,
+      );
+      final wrappers = codeGenerator.analyzeWrappers(
+        root: root,
+        options: baseOptions,
+        allEnums: allEnums,
+      );
+      final models = codeGenerator.generateModels(
+        root,
+        'gateway',
+        baseOptions,
+        allEnums,
+        genericWrappers: wrappers,
+      );
+
+      final callOptions = baseOptions.copyWith(includePaths: [r'^/call/']);
+      final callRequests = codeGenerator.generateRequests(
+        root,
+        'CallService',
+        'call_service',
+        callOptions,
+        allEnums,
+        genericWrappers: wrappers,
+      );
+      final callImports = codeGenerator.generateImportsContent(
+        'call_service',
+        models.contains('@JsonSerializable'),
+        false,
+        false,
+        true,
+        callOptions,
+        hasModelsFile: true,
+        modelsFileName: 'gateway',
+        enumsFileName: 'gateway',
+      );
+      final callConverter = codeGenerator.generateCustomJsonConverter(
+        'call_service',
+        callOptions,
+      );
+
+      expect(models, contains('class Error'));
+      expect(models, isNot(contains('ExpressError')));
+      expect(models, isNot(contains('DriverError')));
+      expect(models, contains('class ResponseOf<T>'));
+      expect(callImports, contains("import 'gateway.models.swagger.dart';"));
+      expect(
+        callRequests,
+        contains('Future<chopper.Response<ResponseOf<ExpressCallDto>>>'),
+      );
+      expect(callRequests, isNot(contains('ResponseOfExpressCallDto')));
+      expect(callRequests, isNot(contains('driverJobsGet')));
+      expect(
+        () => formatter.format('$callImports\n$callRequests\n$callConverter'),
+        returnsNormally,
+      );
+    },
+  );
 }

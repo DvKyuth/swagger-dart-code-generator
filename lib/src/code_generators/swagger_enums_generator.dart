@@ -26,6 +26,7 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
     required SwaggerRoot root,
     required String fileName,
     required List<EnumModel> allEnums,
+    Map<String, String> enumAliases = const {},
   });
 
   List<EnumModel> generateAllEnums({
@@ -114,15 +115,28 @@ abstract class SwaggerEnumsGenerator extends SwaggerGeneratorBase {
     Map<String, SwaggerSchema> definitions,
     Map<String, SwaggerSchema> responses,
     Map<String, SwaggerSchema> requestBodies,
-    List<EnumModel> allEnums,
-  ) {
-    if (allEnums.isEmpty) {
+    List<EnumModel> allEnums, {
+    Map<String, String> enumAliases = const {},
+  }) {
+    final typedefLines = <String>[];
+    if (options.emitDedupTypedefs && enumAliases.isNotEmpty) {
+      for (final entry in enumAliases.entries) {
+        final aliasName = getValidatedClassName(entry.key);
+        final canonicalName = getValidatedClassName(entry.value);
+        if (aliasName != canonicalName) {
+          typedefLines.add('typedef $aliasName = $canonicalName;');
+        }
+      }
+    }
+
+    if (allEnums.isEmpty && typedefLines.isEmpty) {
       return '';
     }
 
     return '''
 import 'package:json_annotation/json_annotation.dart';
 ${allEnums.map((e) => e.toString()).join('\n')}
+${typedefLines.join('\n')}
 ''';
   }
 

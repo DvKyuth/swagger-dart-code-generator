@@ -154,9 +154,19 @@ class SwaggerDartCodeGenerator implements Builder {
       final name = removeFileExtension(getFileNameBase(url));
 
       result.putIfAbsent(url, () => {});
-      result[url]!.add(p.posix.join(out, '$name$_outputFileExtension'));
-      result[url]!.add(p.posix.join(out, '$name$_outputEnumsFileExtension'));
-      result[url]!.add(p.posix.join(out, '$name$_outputModelsFileExtension'));
+      if (options.services.isNotEmpty) {
+        result[url]!.add(p.posix.join(out, '$name$_outputEnumsFileExtension'));
+        result[url]!.add(p.posix.join(out, '$name$_outputModelsFileExtension'));
+        for (final serviceKey in options.services.keys) {
+          result[url]!.add(
+            p.posix.join(out, '$serviceKey$_outputFileExtension'),
+          );
+        }
+      } else {
+        result[url]!.add(p.posix.join(out, '$name$_outputFileExtension'));
+        result[url]!.add(p.posix.join(out, '$name$_outputEnumsFileExtension'));
+        result[url]!.add(p.posix.join(out, '$name$_outputModelsFileExtension'));
+      }
     }
 
     for (final inputUrl in options.inputUrls) {
@@ -168,15 +178,29 @@ class SwaggerDartCodeGenerator implements Builder {
       _pendingInputUrls.add(inputUrl);
       final name = removeFileExtension(fileBase);
 
-      result[_additionalResultPath]!.add(
-        p.posix.join(out, '$name$_outputFileExtension'),
-      );
-      result[_additionalResultPath]!.add(
-        p.posix.join(out, '$name$_outputEnumsFileExtension'),
-      );
-      result[_additionalResultPath]!.add(
-        p.posix.join(out, '$name$_outputModelsFileExtension'),
-      );
+      if (options.services.isNotEmpty) {
+        result[_additionalResultPath]!.add(
+          p.posix.join(out, '$name$_outputEnumsFileExtension'),
+        );
+        result[_additionalResultPath]!.add(
+          p.posix.join(out, '$name$_outputModelsFileExtension'),
+        );
+        for (final serviceKey in options.services.keys) {
+          result[_additionalResultPath]!.add(
+            p.posix.join(out, '$serviceKey$_outputFileExtension'),
+          );
+        }
+      } else {
+        result[_additionalResultPath]!.add(
+          p.posix.join(out, '$name$_outputFileExtension'),
+        );
+        result[_additionalResultPath]!.add(
+          p.posix.join(out, '$name$_outputEnumsFileExtension'),
+        );
+        result[_additionalResultPath]!.add(
+          p.posix.join(out, '$name$_outputModelsFileExtension'),
+        );
+      }
     }
 
     /// Register additional outputs in first input.
@@ -301,25 +325,49 @@ class SwaggerDartCodeGenerator implements Builder {
     final codeGenerator = SwaggerCodeGenerator();
 
     final fileWithoutExtension = removeFileExtension(fileNameWithExtension);
+    final normalization = codeGenerator.normalizeRoot(contents, options);
+    final normalizedRoot = normalization.root;
+
+    if (options.services.isNotEmpty) {
+      await _generateSplitGatewayFiles(
+        codeGenerator: codeGenerator,
+        root: normalizedRoot,
+        schemaAliases: normalization.schemaAliases,
+        enumAliases: normalization.enumAliases,
+        fileNameWithoutExtension: fileNameWithoutExtension,
+        fileWithoutExtension: fileWithoutExtension,
+        buildStep: buildStep,
+      );
+      return;
+    }
 
     final allEnums = codeGenerator.generateAllEnums(
-      root: contents,
+      root: normalizedRoot,
       fileName: fileWithoutExtension,
       options: options,
     );
 
+    final wrappers = codeGenerator.analyzeWrappers(
+      root: normalizedRoot,
+      options: options,
+      allEnums: allEnums,
+    );
+
     final models = codeGenerator.generateModels(
-      contents,
+      normalizedRoot,
       fileWithoutExtension,
       options,
       allEnums,
+      genericWrappers: wrappers,
+      dedupTypedefs: normalization.schemaAliases,
     );
 
     final enums = codeGenerator.generateEnums(
-      contents,
+      normalizedRoot,
       fileWithoutExtension,
       allEnums,
       options,
+      enumAliases: normalization.enumAliases,
     );
 
     final hasSerializableModels = models.contains('@JsonSerializable');
@@ -328,11 +376,12 @@ class SwaggerDartCodeGenerator implements Builder {
     final requests = options.buildOnlyModels
         ? ''
         : codeGenerator.generateRequests(
-            contents,
+            normalizedRoot,
             getClassNameFromFileName(fileNameWithExtension),
             removeFileExtension(fileNameWithExtension),
             options,
             allEnums,
+            genericWrappers: wrappers,
           );
 
     final imports = codeGenerator.generateImportsContent(
@@ -462,7 +511,23 @@ $dateToJson
       p.posix.join(out, _indexFileName),
     );
 
-    final imports = codeGenerator.generateIndexes(allFiles, options);
+    final indexFiles = options.services.isNotEmpty
+        ? options.services.keys.map((k) => '$k.json').toList()
+        : allFiles;
+    final extraExports = options.services.isNotEmpty
+        ? allFiles
+              .map(
+                (f) =>
+                    "export '${removeFileExtension(getFileNameBase(f))}.models.swagger.dart';",
+              )
+              .toList()
+        : const <String>[];
+
+    final imports = codeGenerator.generateIndexes(
+      indexFiles,
+      options,
+      extraExports: extraExports,
+    );
 
     if (!options.buildOnlyModels) {
       await buildStep.writeAsString(indexAssetId, _tryFormatCode(imports));
@@ -480,6 +545,136 @@ $dateToJson
       );
 
       await buildStep.writeAsString(mappingAssetId, _tryFormatCode(mapping));
+    }
+  }
+
+  Future<void> _generateSplitGatewayFiles({
+    required SwaggerCodeGenerator codeGenerator,
+    required SwaggerRoot root,
+    required Map<String, String> schemaAliases,
+    required Map<String, String> enumAliases,
+    required String fileNameWithoutExtension,
+    required String fileWithoutExtension,
+    required BuildStep buildStep,
+  }) async {
+    final hasAnyEmptyInclude = options.services.values.any(
+      (s) => s.includePaths.isEmpty,
+    );
+    final unionIncludePaths = hasAnyEmptyInclude
+        ? const <String>[]
+        : options.services.values.expand((s) => s.includePaths).toList();
+
+    final unionOptions = options.copyWith(
+      separateModels: true,
+      includePaths: unionIncludePaths,
+    );
+
+    final allEnums = codeGenerator.generateAllEnums(
+      root: root,
+      fileName: fileWithoutExtension,
+      options: unionOptions,
+    );
+    final wrappers = codeGenerator.analyzeWrappers(
+      root: root,
+      options: unionOptions,
+      allEnums: allEnums,
+    );
+    final models = codeGenerator.generateModels(
+      root,
+      fileWithoutExtension,
+      unionOptions,
+      allEnums,
+      genericWrappers: wrappers,
+      dedupTypedefs: schemaAliases,
+    );
+    final enums = codeGenerator.generateEnums(
+      root,
+      fileWithoutExtension,
+      allEnums,
+      unionOptions,
+      enumAliases: enumAliases,
+    );
+
+    final hasSerializableModels = models.contains('@JsonSerializable');
+    final hasModelsContent = models.trim().isNotEmpty;
+    final dateToJson = codeGenerator.generateDateToJson(unionOptions);
+    final out = _posixOutputFolder();
+
+    if (enums.isNotEmpty) {
+      final enumsAssetId = AssetId(
+        buildStep.inputId.package,
+        p.posix.join(
+          out,
+          '$fileNameWithoutExtension$_outputEnumsFileExtension',
+        ),
+      );
+      await buildStep.writeAsString(enumsAssetId, _tryFormatCode(enums));
+    }
+
+    final formattedModels = _tryFormatCode(
+      _generateSeparateModelsFileContent(
+        models,
+        fileNameWithoutExtension,
+        dateToJson,
+        enums.isNotEmpty,
+        hasSerializableModels: hasSerializableModels,
+      ),
+    );
+    final modelsAssetId = AssetId(
+      buildStep.inputId.package,
+      p.posix.join(out, '$fileNameWithoutExtension$_outputModelsFileExtension'),
+    );
+    await buildStep.writeAsString(modelsAssetId, formattedModels);
+
+    if (options.buildOnlyModels) {
+      return;
+    }
+
+    for (final entry in options.services.entries) {
+      final serviceFileName = entry.key;
+      final serviceConfig = entry.value;
+      final serviceOptions = options.copyWith(
+        separateModels: true,
+        includePaths: serviceConfig.includePaths,
+        excludePaths: [...options.excludePaths, ...serviceConfig.excludePaths],
+      );
+      final serviceClassName = getClassNameFromFileName(
+        '$serviceFileName.json',
+      );
+      final requests = codeGenerator.generateRequests(
+        root,
+        serviceClassName,
+        serviceFileName,
+        serviceOptions,
+        allEnums,
+        genericWrappers: wrappers,
+      );
+      final imports = codeGenerator.generateImportsContent(
+        serviceFileName,
+        hasSerializableModels,
+        false,
+        enums.isNotEmpty,
+        true,
+        serviceOptions,
+        hasModelsFile: hasModelsContent,
+        needsJsonEncode: requests.contains('jsonEncode('),
+        needsTypedData: requests.contains('Uint8List'),
+        modelsFileName: fileNameWithoutExtension,
+        enumsFileName: fileNameWithoutExtension,
+      );
+      final customDecoder = codeGenerator.generateCustomJsonConverter(
+        serviceFileName,
+        serviceOptions,
+      );
+
+      final serviceAssetId = AssetId(
+        buildStep.inputId.package,
+        p.posix.join(out, '$serviceFileName$_outputFileExtension'),
+      );
+      await buildStep.writeAsString(
+        serviceAssetId,
+        _generateFileContent(imports, requests, '', customDecoder, ''),
+      );
     }
   }
 
