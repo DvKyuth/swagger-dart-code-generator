@@ -794,7 +794,7 @@ $dateToJson
       log.warning(warning.toString());
     }
 
-    if (options.autoMigrateReportPath.isNotEmpty) {
+    if (options.autoMigrateReportPath.isNotEmpty && !symbolMap.isEmpty) {
       final reportFile = File(
         p.join(projectRoot, options.autoMigrateReportPath),
       );

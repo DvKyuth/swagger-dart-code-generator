@@ -432,5 +432,48 @@ api.ResponseOfListOfOrderDto? parsePrefixed(Map<String, dynamic> jsonMap) {
         expect(secondReport.filesModified, equals(0));
       },
     );
+
+    test(
+      'migrates part-of files by inheriting confirmed imports from parent library',
+      () {
+        writeTempFile('lib/services/hub_service.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+part 'hub_service.invoker.dart';
+''');
+        writeTempFile('lib/services/hub_service.invoker.dart', '''
+part of 'hub_service.dart';
+
+void sendOrder(DriverOrderServiceTypeEnum serviceType) {}
+''');
+
+        final symbolMap = MigrationSymbolMap(
+          enumRenames: const {
+            'DriverOrderServiceTypeEnum': 'OrderServiceTypeEnum',
+          },
+          targetGeneratedFilePaths: const {
+            'lib/generated/merged.swagger.dart',
+            'lib/generated/merged.enums.swagger.dart',
+          },
+        );
+
+        final report = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            autoMigrate: true,
+            autoMigrateDryRun: false,
+          ),
+        );
+
+        expect(report.filesModified, equals(1));
+        expect(
+          readTempFile('lib/services/hub_service.invoker.dart'),
+          contains('void sendOrder(OrderServiceTypeEnum serviceType)'),
+        );
+      },
+    );
   });
 }

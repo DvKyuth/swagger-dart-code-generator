@@ -148,8 +148,13 @@ class CodebaseMigrator {
     final changes = <MigrationFileChange>[];
     final warnings = <MigrationWarning>[];
 
-    for (final relPosix in discoveredFiles) {
-      final parsed = parsedFiles[relPosix]!;
+    ({
+      Map<String?, List<_CombinatorFilter>> confirmedPrefixes,
+      Set<ImportDirective> confirmedImportNodes,
+      Set<ExportDirective> confirmedExportNodes,
+      Set<String> nonSwaggerShownNames,
+    })
+    collectDirectives(String relPosix, _ParsedFile parsed) {
       final confirmedPrefixes = <String?, List<_CombinatorFilter>>{};
       final confirmedImportNodes = <ImportDirective>{};
       final confirmedExportNodes = <ExportDirective>{};
@@ -194,8 +199,42 @@ class CodebaseMigrator {
           if (target != null && resolveTargetFilters(target).isNotEmpty) {
             confirmedExportNodes.add(directive);
           }
+        } else if (directive is PartOfDirective && directive.uri != null) {
+          final parentTarget = _resolveUri(
+            directive.uri!.stringValue,
+            relPosix,
+            packageName,
+          );
+          final parentParsed = parentTarget != null
+              ? parsedFiles[parentTarget]
+              : null;
+          if (parentParsed != null) {
+            final parentCtx = collectDirectives(parentTarget!, parentParsed);
+            for (final entry in parentCtx.confirmedPrefixes.entries) {
+              confirmedPrefixes
+                  .putIfAbsent(entry.key, () => [])
+                  .addAll(entry.value);
+            }
+            nonSwaggerShownNames.addAll(parentCtx.nonSwaggerShownNames);
+          }
         }
       }
+
+      return (
+        confirmedPrefixes: confirmedPrefixes,
+        confirmedImportNodes: confirmedImportNodes,
+        confirmedExportNodes: confirmedExportNodes,
+        nonSwaggerShownNames: nonSwaggerShownNames,
+      );
+    }
+
+    for (final relPosix in discoveredFiles) {
+      final parsed = parsedFiles[relPosix]!;
+      final ctx = collectDirectives(relPosix, parsed);
+      final confirmedPrefixes = ctx.confirmedPrefixes;
+      final confirmedImportNodes = ctx.confirmedImportNodes;
+      final confirmedExportNodes = ctx.confirmedExportNodes;
+      final nonSwaggerShownNames = ctx.nonSwaggerShownNames;
 
       if (confirmedPrefixes.isEmpty && confirmedExportNodes.isEmpty) {
         continue;
