@@ -390,7 +390,12 @@ GenericWrapperAnalysis analyzeGenericWrappers({
   late GenericTypeRef? Function(String key) resolveWrapper;
 
   GenericArgSpec resolveArg(SwaggerSchema propSchema) {
-    final effective = propSchema.unwrappedNullableUnion ?? propSchema;
+    var effective = propSchema.unwrappedNullableUnion ?? propSchema;
+    if (!effective.hasRef &&
+        effective.allOf.length == 1 &&
+        effective.allOf.first.hasRef) {
+      effective = effective.allOf.first;
+    }
     if (effective.hasRef) {
       final targetKey = effective.ref.getUnformattedRef();
       final nestedWrapper = resolveWrapper(targetKey);
@@ -435,7 +440,12 @@ GenericWrapperAnalysis analyzeGenericWrappers({
 
     final GenericArgSpec arg;
     if (template.config.isList) {
-      final effective = fieldProp.unwrappedNullableUnion ?? fieldProp;
+      var effective = fieldProp.unwrappedNullableUnion ?? fieldProp;
+      if (!effective.hasRef &&
+          effective.allOf.length == 1 &&
+          effective.allOf.first.hasRef) {
+        effective = effective.allOf.first;
+      }
       final itemSchema = effective.items;
       arg = itemSchema != null
           ? resolveArg(itemSchema)

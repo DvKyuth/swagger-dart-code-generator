@@ -396,5 +396,81 @@ void main() {
         expect(models, contains('hasNextPage: hasNextPage ?? this.hasNextPage,'));
       },
     );
+
+    test(
+      'unwraps single-ref allOf in generic wrapper field (e.g. ResponseOf<MerchantStoreDetailDto>)',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'paths': {
+            '/merchant/store': {
+              'get': {
+                'responses': {
+                  '200': {
+                    'description': 'OK',
+                    'content': {
+                      'application/json': {
+                        'schema': {
+                          r'$ref':
+                              '#/components/schemas/ResponseOfMerchantStoreDetailDto',
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          'components': {
+            'schemas': {
+              'MerchantStoreDetailDto': {
+                'type': 'object',
+                'properties': {
+                  'id': {'type': 'string'},
+                },
+              },
+              'ResponseOfMerchantStoreDetailDto': {
+                'type': 'object',
+                'required': ['data'],
+                'properties': {
+                  'success': {'type': 'boolean'},
+                  'data': {
+                    'allOf': [
+                      {r'$ref': '#/components/schemas/MerchantStoreDetailDto'},
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          genericWrappers: const [
+            GenericWrapperConfig(
+              name: 'ResponseOf',
+              pattern: r'^ResponseOf(.+)$',
+              genericField: 'data',
+            ),
+          ],
+        );
+
+        final wrappers = analyzeGenericWrappers(
+          root: root,
+          options: options,
+          getValidatedClassName: (s) => s,
+          enumNames: const {},
+        );
+
+        expect(
+          wrappers
+              .validatedNameToGenericType['ResponseOfMerchantStoreDetailDto']
+              ?.toDartType(),
+          equals('ResponseOf<MerchantStoreDetailDto>'),
+        );
+      },
+    );
   });
 }
