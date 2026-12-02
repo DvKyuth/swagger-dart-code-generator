@@ -4,6 +4,12 @@ import 'package:build/build.dart';
 import 'package:dart_style/dart_style.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:recase/recase.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/codebase_migrator.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/generic_wrapper_analyzer.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/migration_model.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/schema_deduplicator.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/v3/swagger_models_generator_v3.dart';
 import 'package:swagger_dart_code_generator/src/extensions/file_name_extensions.dart';
 import 'package:swagger_dart_code_generator/src/extensions/yaml_extensions.dart';
 import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
@@ -332,8 +338,7 @@ class SwaggerDartCodeGenerator implements Builder {
       await _generateSplitGatewayFiles(
         codeGenerator: codeGenerator,
         root: normalizedRoot,
-        schemaAliases: normalization.schemaAliases,
-        enumAliases: normalization.enumAliases,
+        normalization: normalization,
         fileNameWithoutExtension: fileNameWithoutExtension,
         fileWithoutExtension: fileWithoutExtension,
         buildStep: buildStep,
@@ -459,6 +464,13 @@ class SwaggerDartCodeGenerator implements Builder {
 
       await buildStep.writeAsString(modelsAssetId, formattedModels);
     }
+
+    _runAutoMigrationIfEnabled(
+      normalization: normalization,
+      wrappers: wrappers,
+      fileNameWithoutExtension: fileNameWithoutExtension,
+      out: out,
+    );
   }
 
   String _generateFileContent(
@@ -551,12 +563,13 @@ $dateToJson
   Future<void> _generateSplitGatewayFiles({
     required SwaggerCodeGenerator codeGenerator,
     required SwaggerRoot root,
-    required Map<String, String> schemaAliases,
-    required Map<String, String> enumAliases,
+    required SchemaNormalizationResult normalization,
     required String fileNameWithoutExtension,
     required String fileWithoutExtension,
     required BuildStep buildStep,
   }) async {
+    final schemaAliases = normalization.schemaAliases;
+    final enumAliases = normalization.enumAliases;
     final hasAnyEmptyInclude = options.services.values.any(
       (s) => s.includePaths.isEmpty,
     );
@@ -675,6 +688,114 @@ $dateToJson
         serviceAssetId,
         _generateFileContent(imports, requests, '', customDecoder, ''),
       );
+    }
+
+    _runAutoMigrationIfEnabled(
+      normalization: normalization,
+      wrappers: wrappers,
+      fileNameWithoutExtension: fileNameWithoutExtension,
+      out: out,
+    );
+  }
+
+  void _runAutoMigrationIfEnabled({
+    required SchemaNormalizationResult normalization,
+    required GenericWrapperAnalysis wrappers,
+    required String fileNameWithoutExtension,
+    required String out,
+  }) {
+    if (!options.autoMigrate) {
+      return;
+    }
+
+    final helper = SwaggerModelsGeneratorV3(options);
+    final modelRenames = <String, String>{};
+    normalization.schemaAliases.forEach((oldKey, newKey) {
+      final oldName =
+          '${helper.getValidatedClassName(oldKey)}${options.modelPostfix}';
+      final newName =
+          '${helper.getValidatedClassName(newKey)}${options.modelPostfix}';
+      if (oldName != newName) {
+        modelRenames[oldName] = newName;
+      }
+    });
+
+    final enumRenames = <String, String>{};
+    final enumHelperRenames = <String, String>{};
+    normalization.enumAliases.forEach((oldKey, newKey) {
+      final oldName = helper.getValidatedClassName(oldKey);
+      final newName = helper.getValidatedClassName(newKey);
+      if (oldName != newName) {
+        enumRenames[oldName] = newName;
+        enumHelperRenames['${oldName.camelCase}FromJson'] =
+            '${newName.camelCase}FromJson';
+        enumHelperRenames['${oldName.camelCase}ToJson'] =
+            '${newName.camelCase}ToJson';
+      }
+    });
+
+    final genericWrapperTypes = options.autoMigrateGenericWrappers
+        ? wrappers.validatedNameToGenericType.map(
+            (key, value) => MapEntry(key, value.toDartType()),
+          )
+        : const <String, String>{};
+
+    final widenedNullableFields = <String, Set<String>>{};
+    normalization.widenedNullableFields.forEach((key, fields) {
+      final className =
+          '${helper.getValidatedClassName(key)}${options.modelPostfix}';
+      widenedNullableFields[className] = fields;
+    });
+
+    String joinOut(String fileName) =>
+        out.isEmpty ? fileName : p.posix.join(out, fileName);
+
+    final targetGeneratedFilePaths = <String>{
+      joinOut(_indexFileName),
+      joinOut('$fileNameWithoutExtension$_outputEnumsFileExtension'),
+      joinOut('$fileNameWithoutExtension$_outputModelsFileExtension'),
+      joinOut('$fileNameWithoutExtension$_outputFileExtension'),
+      for (final serviceKey in options.services.keys)
+        joinOut('$serviceKey$_outputFileExtension'),
+    };
+
+    final importUriReplacements =
+        options.services.isNotEmpty && options.autoMigrateImports
+        ? {
+            joinOut('$fileNameWithoutExtension$_outputFileExtension'): joinOut(
+              _indexFileName,
+            ),
+          }
+        : const <String, String>{};
+
+    final symbolMap = MigrationSymbolMap(
+      modelRenames: modelRenames,
+      enumRenames: enumRenames,
+      enumHelperRenames: enumHelperRenames,
+      genericWrapperTypes: genericWrapperTypes,
+      widenedNullableFields: widenedNullableFields,
+      targetGeneratedFilePaths: targetGeneratedFilePaths,
+      importUriReplacements: importUriReplacements,
+    );
+
+    final projectRoot = Directory.current.path;
+    final report = CodebaseMigrator().migrate(
+      projectRoot: projectRoot,
+      symbolMap: symbolMap,
+      options: options,
+    );
+
+    log.info(report.toSummary());
+    for (final warning in report.warnings) {
+      log.warning(warning.toString());
+    }
+
+    if (options.autoMigrateReportPath.isNotEmpty) {
+      final reportFile = File(
+        p.join(projectRoot, options.autoMigrateReportPath),
+      );
+      reportFile.parent.createSync(recursive: true);
+      reportFile.writeAsStringSync(report.toMarkdown());
     }
   }
 

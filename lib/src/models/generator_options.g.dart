@@ -141,6 +141,22 @@ GeneratorOptions _$GeneratorOptionsFromJson(Map json) => GeneratorOptions(
   services: json['services'] == null
       ? const {}
       : _servicesFromJson(json['services']),
+  autoMigrate: json['auto_migrate'] as bool? ?? false,
+  autoMigrateDryRun: json['auto_migrate_dry_run'] as bool? ?? false,
+  autoMigratePaths:
+      (json['auto_migrate_paths'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      const ['lib'],
+  autoMigrateExclude:
+      (json['auto_migrate_exclude'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      const [],
+  autoMigrateGenericWrappers:
+      json['auto_migrate_generic_wrappers'] as bool? ?? true,
+  autoMigrateImports: json['auto_migrate_imports'] as bool? ?? true,
+  autoMigrateReportPath: json['auto_migrate_report_path'] as String? ?? '',
 );
 
 Map<String, dynamic> _$GeneratorOptionsToJson(
@@ -190,6 +206,13 @@ Map<String, dynamic> _$GeneratorOptionsToJson(
   'emit_dedup_typedefs': instance.emitDedupTypedefs,
   'generic_wrappers': _genericWrappersToJson(instance.genericWrappers),
   'services': _servicesToJson(instance.services),
+  'auto_migrate': instance.autoMigrate,
+  'auto_migrate_dry_run': instance.autoMigrateDryRun,
+  'auto_migrate_paths': instance.autoMigratePaths,
+  'auto_migrate_exclude': instance.autoMigrateExclude,
+  'auto_migrate_generic_wrappers': instance.autoMigrateGenericWrappers,
+  'auto_migrate_imports': instance.autoMigrateImports,
+  'auto_migrate_report_path': instance.autoMigrateReportPath,
 };
 
 DefaultValueMap _$DefaultValueMapFromJson(Map json) => DefaultValueMap(

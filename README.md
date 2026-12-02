@@ -124,6 +124,13 @@ targets:
 | `emit_dedup_typedefs` | `false` | `false` | When `true`, emits `typedef Alias = Canonical;` for deduplicated schemas and enums. |
 | `generic_wrappers` | `[]` | `false` | List of generic wrapper templates (`name`, `pattern`, `generic_field`, `is_list`) to collapse monomorphized schemas into `@JsonSerializable(genericArgumentFactories: true)` classes. |
 | `services` | `{}` | `false` | Splits a single gateway spec into multiple Chopper service files (`<name>.swagger.dart` with `include_paths`/`exclude_paths`) sharing one pruned and deduplicated `.models.swagger.dart` and `.enums.swagger.dart` layer. |
+| `auto_migrate` | `false` | `false` | When `true`, runs an AST-safe, import-confirmed pass after codegen to migrate existing Dart code from old prefixed/wrapper model names to canonical merged/generic names. |
+| `auto_migrate_dry_run` | `false` | `false` | When `true`, computes and reports planned migration edits without modifying files on disk. |
+| `auto_migrate_paths` | `['lib']` | `false` | List of directories scanned during `auto_migrate`. |
+| `auto_migrate_exclude` | `[]` | `false` | List of path regexes excluded from `auto_migrate` (in addition to `output_folder` and generated files). |
+| `auto_migrate_generic_wrappers` | `true` | `false` | Migrates collapsed generic wrapper type annotations and constructors (`ResponseOfFooDto` -> `ResponseOf<FooDto>`), flagging `.fromJson` calls that need `fromJsonT`. |
+| `auto_migrate_imports` | `true` | `false` | Updates stale monolithic `.swagger.dart` imports to `client_index.dart` when `services` splits a gateway spec. |
+| `auto_migrate_report_path` | `''` | `false` | Optional file path to write a Markdown migration report (including widened nullable fields and warnings). |
 
 By default, [build](https://github.com/dart-lang/build) follows [Dart's package layout conventions](https://dart.dev/tools/pub/package-layout), so only certain directories are watched for inputs. If your specifications live outside `lib/`, include them in `sources`:
 
@@ -239,4 +246,76 @@ dart test
 
 # Run the remote OpenAPI generation & validation test (writes ignored output to test/generated/)
 dart test test/remote_swagger_test.dart
+```
+
+---
+
+## Microservice Gateway & Auto-Migration Examples
+
+### Gateway Deduplication, Generic Wrappers & Multi-Service Splitting
+
+```yaml
+targets:
+  $default:
+    builders:
+      swagger_dart_code_generator:
+        options:
+          input_folder: "lib/swaggers"
+          output_folder: "lib/generated"
+
+          deduplicate_prefixes:
+            - "Express"
+            - "Driver"
+            - "Food"
+            - "Merchant"
+            - "PreOrder"
+          schema_aliases:
+            "^(Express|Driver|Food)CustomDto$": "SharedCustomDto"
+          merge_compatible_models: true
+          min_shared_fields_ratio: 0.5
+          emit_dedup_typedefs: false
+
+          generic_wrappers:
+            - name: "ResponseOf"
+              pattern: "^ResponseOf(.+)$"
+              generic_field: "data"
+            - name: "IPaginateOf"
+              pattern: "^IPaginateOf(.+)$"
+              generic_field: "items"
+              is_list: true
+            - name: "PaginateOf"
+              pattern: "^PaginateOf(.+)$"
+              generic_field: "items"
+              is_list: true
+
+          services:
+            call_service:
+              include_paths: ["^/call/"]
+            driver_service:
+              include_paths: ["^/driver/"]
+            food_service:
+              include_paths: ["^/food/"]
+```
+
+### AST-Safe Auto-Migration
+
+```yaml
+targets:
+  $default:
+    builders:
+      swagger_dart_code_generator:
+        options:
+          input_folder: "lib/swaggers"
+          output_folder: "lib/generated"
+          deduplicate_prefixes: ["Express", "Driver", "Food", "Merchant"]
+          merge_compatible_models: true
+          generic_wrappers:
+            - name: "ResponseOf"
+              pattern: "^ResponseOf(.+)$"
+              generic_field: "data"
+          auto_migrate: true
+          auto_migrate_dry_run: false
+          auto_migrate_paths: ["lib", "test"]
+          auto_migrate_exclude: ["\\.g\\.dart$", "\\.freezed\\.dart$"]
+          auto_migrate_report_path: "swagger_migration_report.md"
 ```

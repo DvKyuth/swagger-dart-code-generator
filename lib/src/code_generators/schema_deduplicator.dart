@@ -16,12 +16,14 @@ class SchemaNormalizationResult {
     required this.schemaAliases,
     required this.enumAliases,
     required this.warnings,
+    this.widenedNullableFields = const {},
   });
 
   final SwaggerRoot root;
   final Map<String, String> schemaAliases;
   final Map<String, String> enumAliases;
   final List<String> warnings;
+  final Map<String, Set<String>> widenedNullableFields;
 }
 
 /// Normalizes, deduplicates, and safely merges compatible schemas across
@@ -97,6 +99,7 @@ SchemaNormalizationResult normalizeSchemas(
   };
   // Maps original key -> current canonical key
   final aliasMap = <String, String>{for (final k in allSchemas.keys) k: k};
+  final widenedByKey = <String, Set<String>>{};
   final warnings = <String>[];
 
   String resolveAlias(String key) {
@@ -236,7 +239,13 @@ SchemaNormalizationResult normalizeSchemas(
         });
 
         final mergedClusters =
-            <({List<String> members, SwaggerSchema schema})>[];
+            <
+              ({
+                List<String> members,
+                SwaggerSchema schema,
+                Set<String> widenedFields,
+              })
+            >[];
 
         for (final key in candidates) {
           final schema = activeSchemas[key]!;
@@ -253,7 +262,11 @@ SchemaNormalizationResult normalizeSchemas(
             if (combined != null) {
               mergedClusters[i] = (
                 members: [...cluster.members, key],
-                schema: combined,
+                schema: combined.schema,
+                widenedFields: {
+                  ...cluster.widenedFields,
+                  ...combined.widenedFields,
+                },
               );
               mergedIntoExisting = true;
               break;
@@ -261,7 +274,11 @@ SchemaNormalizationResult normalizeSchemas(
           }
 
           if (!mergedIntoExisting) {
-            mergedClusters.add((members: [key], schema: schema));
+            mergedClusters.add((
+              members: [key],
+              schema: schema,
+              widenedFields: <String>{},
+            ));
           }
         }
 
@@ -282,6 +299,16 @@ SchemaNormalizationResult normalizeSchemas(
             hasExplicit,
             reservedByOthers,
           );
+          final combinedWidened = <String>{...cluster.widenedFields};
+          for (final m in cluster.members) {
+            final prev = widenedByKey.remove(m);
+            if (prev != null) {
+              combinedWidened.addAll(prev);
+            }
+          }
+          if (combinedWidened.isNotEmpty) {
+            widenedByKey[canonical] = combinedWidened;
+          }
           applyClusterCollapse(cluster.members, canonical, cluster.schema);
           changed = true;
         }
@@ -329,11 +356,18 @@ SchemaNormalizationResult normalizeSchemas(
     hasComponentSchemas: hasComponentSchemas,
   );
 
+  final finalWidened = <String, Set<String>>{};
+  widenedByKey.forEach((key, fields) {
+    final resolved = resolveAlias(key);
+    finalWidened.putIfAbsent(resolved, () => <String>{}).addAll(fields);
+  });
+
   return SchemaNormalizationResult(
     root: rewrittenRoot,
     schemaAliases: finalSchemaAliases,
     enumAliases: finalEnumAliases,
     warnings: warnings,
+    widenedNullableFields: finalWidened,
   );
 }
 
@@ -347,7 +381,7 @@ bool _isMergeableObject(SwaggerSchema schema) {
       schema.ref.isEmpty;
 }
 
-SwaggerSchema? _tryMergeCompatibleObjects(
+({SwaggerSchema schema, Set<String> widenedFields})? _tryMergeCompatibleObjects(
   SwaggerSchema a,
   SwaggerSchema b, {
   required String Function(String) resolveAlias,
@@ -375,6 +409,7 @@ SwaggerSchema? _tryMergeCompatibleObjects(
 
   final mergedProps = <String, SwaggerSchema>{};
   final mergedRequired = <String>[];
+  final widenedFields = <String>{};
   final aRequired = a.required.toSet();
   final bRequired = b.required.toSet();
 
@@ -393,28 +428,43 @@ SwaggerSchema? _tryMergeCompatibleObjects(
       final cloned = _cloneSchema(inA);
       if (aOptOrNull || bOptOrNull) {
         cloned.isNullable = true;
+        if (!aOptOrNull || !bOptOrNull) {
+          widenedFields.add(k);
+        }
       } else {
         mergedRequired.add(k);
       }
       mergedProps[k] = cloned;
     } else {
-      final extra = _cloneSchema((inA ?? inB)!);
+      final source = (inA ?? inB)!;
+      final sourceReq = inA != null ? aRequired : bRequired;
+      final wasNonNullReq =
+          sourceReq.contains(k) &&
+          source.isNullable != true &&
+          !source.shouldBeNullable;
+      if (wasNonNullReq) {
+        widenedFields.add(k);
+      }
+      final extra = _cloneSchema(source);
       extra.isNullable = true;
       mergedProps[k] = extra;
     }
   }
 
-  return SwaggerSchema(
-    type: 'object',
-    properties: mergedProps,
-    required: mergedRequired,
-    description: a.description.isNotEmpty ? a.description : b.description,
-    title: a.title.isNotEmpty ? a.title : b.title,
-    isNullable: (a.isNullable == true || b.isNullable == true) ? true : null,
-    hasAdditionalProperties:
-        a.hasAdditionalProperties || b.hasAdditionalProperties,
-    additionalPropertiesSchema:
-        a.additionalPropertiesSchema ?? b.additionalPropertiesSchema,
+  return (
+    schema: SwaggerSchema(
+      type: 'object',
+      properties: mergedProps,
+      required: mergedRequired,
+      description: a.description.isNotEmpty ? a.description : b.description,
+      title: a.title.isNotEmpty ? a.title : b.title,
+      isNullable: (a.isNullable == true || b.isNullable == true) ? true : null,
+      hasAdditionalProperties:
+          a.hasAdditionalProperties || b.hasAdditionalProperties,
+      additionalPropertiesSchema:
+          a.additionalPropertiesSchema ?? b.additionalPropertiesSchema,
+    ),
+    widenedFields: widenedFields,
   );
 }
 

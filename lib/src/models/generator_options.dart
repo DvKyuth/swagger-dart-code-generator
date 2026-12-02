@@ -50,6 +50,13 @@ class GeneratorOptions {
     this.emitDedupTypedefs = false,
     this.genericWrappers = const [],
     this.services = const {},
+    this.autoMigrate = false,
+    this.autoMigrateDryRun = false,
+    this.autoMigratePaths = const ['lib'],
+    this.autoMigrateExclude = const [],
+    this.autoMigrateGenericWrappers = true,
+    this.autoMigrateImports = true,
+    this.autoMigrateReportPath = '',
   });
 
   /// Build options from a JSON map.
@@ -106,6 +113,13 @@ class GeneratorOptions {
   final List<GenericWrapperConfig> genericWrappers;
   @JsonKey(fromJson: _servicesFromJson, toJson: _servicesToJson)
   final Map<String, ServiceGroupConfig> services;
+  final bool autoMigrate;
+  final bool autoMigrateDryRun;
+  final List<String> autoMigratePaths;
+  final List<String> autoMigrateExclude;
+  final bool autoMigrateGenericWrappers;
+  final bool autoMigrateImports;
+  final String autoMigrateReportPath;
 
   /// Creates a copy of this options instance with selected fields replaced.
   GeneratorOptions copyWith({
@@ -153,6 +167,13 @@ class GeneratorOptions {
     bool? emitDedupTypedefs,
     List<GenericWrapperConfig>? genericWrappers,
     Map<String, ServiceGroupConfig>? services,
+    bool? autoMigrate,
+    bool? autoMigrateDryRun,
+    List<String>? autoMigratePaths,
+    List<String>? autoMigrateExclude,
+    bool? autoMigrateGenericWrappers,
+    bool? autoMigrateImports,
+    String? autoMigrateReportPath,
   }) {
     return GeneratorOptions(
       withBaseUrl: withBaseUrl ?? this.withBaseUrl,
@@ -208,6 +229,15 @@ class GeneratorOptions {
       emitDedupTypedefs: emitDedupTypedefs ?? this.emitDedupTypedefs,
       genericWrappers: genericWrappers ?? this.genericWrappers,
       services: services ?? this.services,
+      autoMigrate: autoMigrate ?? this.autoMigrate,
+      autoMigrateDryRun: autoMigrateDryRun ?? this.autoMigrateDryRun,
+      autoMigratePaths: autoMigratePaths ?? this.autoMigratePaths,
+      autoMigrateExclude: autoMigrateExclude ?? this.autoMigrateExclude,
+      autoMigrateGenericWrappers:
+          autoMigrateGenericWrappers ?? this.autoMigrateGenericWrappers,
+      autoMigrateImports: autoMigrateImports ?? this.autoMigrateImports,
+      autoMigrateReportPath:
+          autoMigrateReportPath ?? this.autoMigrateReportPath,
     );
   }
 

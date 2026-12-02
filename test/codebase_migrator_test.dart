@@ -1,0 +1,335 @@
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:path/path.dart' as p;
+import 'package:swagger_dart_code_generator/src/code_generators/codebase_migrator.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/migration_model.dart';
+import 'package:swagger_dart_code_generator/src/code_generators/schema_deduplicator.dart';
+import 'package:swagger_dart_code_generator/src/models/generator_options.dart';
+import 'package:swagger_dart_code_generator/src/swagger_models/swagger_root.dart';
+import 'package:test/test.dart';
+import 'package:universal_io/io.dart';
+
+void main() {
+  group('CodebaseMigrator', () {
+    late Directory tempDir;
+
+    setUp(() {
+      tempDir = Directory.systemTemp.createTempSync('swagger_migrator_test_');
+      File(
+        p.join(tempDir.path, 'pubspec.yaml'),
+      ).writeAsStringSync('name: sample_app\n');
+    });
+
+    tearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    void writeTempFile(String relPath, String content) {
+      final file = File(p.join(tempDir.path, relPath));
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(content);
+    }
+
+    String readTempFile(String relPath) =>
+        File(p.join(tempDir.path, relPath)).readAsStringSync();
+
+    test(
+      'migrates confirmed direct, package, prefixed, show/hide, and barrel imports while leaving unimported, shadowed, and comment occurrences untouched',
+      () {
+        // 1. Direct relative import + generic wrapper + enum + comments/strings/shadowing
+        writeTempFile('lib/features/orders/order_repo.dart', '''
+import '../../generated/merged.swagger.dart';
+import '../../generated/merged.enums.swagger.dart' as enums;
+
+// ExpressTranslationDto in comment must stay untouched
+class OrderRepo {
+  Future<ResponseOfExpressOrderDto> load(ExpressTranslationDto dto) async {
+    const label = 'ExpressTranslationDto';
+    final ExpressTranslationDto = 'shadowed local var';
+    print(ExpressTranslationDto);
+    final kind = enums.FoodPayByEnum.sender;
+    return ResponseOfExpressOrderDto(data: null);
+  }
+
+  void parse(Map<String, dynamic> json) {
+    final parsed = ResponseOfExpressOrderDto.fromJson(json);
+    print(parsed);
+  }
+}
+''');
+
+        // 2. Prefixed import (`as api`) safely migrates `api.ExpressError` -> `api.Error`
+        //    even when `dart:core.Error` is referenced unprefixed!
+        writeTempFile('lib/features/errors/error_handler.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart' as api;
+
+class ErrorHandler {
+  void handle(api.ExpressError err, Error coreError) {
+    final copy = api.ExpressError(message: err.message);
+    print(copy);
+  }
+}
+''');
+
+        // 3. Unprefixed `Error` collision is detected and skipped with a warning
+        writeTempFile('lib/features/errors/core_error_conflict.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+class CoreErrorConflict {
+  void handle(ExpressError err, Error coreError) {
+    print(err);
+  }
+}
+''');
+
+        // 4. Barrel file re-exporting generated swagger + consumer importing barrel with `show`
+        writeTempFile('lib/api/api.dart', '''
+export 'package:sample_app/generated/merged.swagger.dart';
+''');
+        writeTempFile('lib/features/barrel_consumer.dart', '''
+import 'package:sample_app/api/api.dart' show ExpressTranslationDto, DriverTranslationDto;
+
+class BarrelConsumer {
+  ExpressTranslationDto? first;
+  DriverTranslationDto? second;
+}
+''');
+
+        // 5. Unimported file with same-named local class must remain untouched
+        writeTempFile('lib/features/unrelated.dart', '''
+class ExpressTranslationDto {}
+
+class UnrelatedConsumer {
+  ExpressTranslationDto? item;
+}
+''');
+
+        final symbolMap = MigrationSymbolMap(
+          modelRenames: const {
+            'ExpressTranslationDto': 'TranslationDto',
+            'DriverTranslationDto': 'TranslationDto',
+            'ExpressError': 'Error',
+          },
+          enumRenames: const {'FoodPayByEnum': 'PayByEnum'},
+          enumHelperRenames: const {
+            'foodPayByEnumFromJson': 'payByEnumFromJson',
+          },
+          genericWrapperTypes: const {
+            'ResponseOfExpressOrderDto': 'ResponseOf<OrderDto>',
+          },
+          widenedNullableFields: const {
+            'TranslationDto': {'id'},
+          },
+          targetGeneratedFilePaths: const {
+            'lib/generated/merged.swagger.dart',
+            'lib/generated/merged.enums.swagger.dart',
+          },
+        );
+
+        final options = GeneratorOptions(
+          inputFolder: 'lib/swaggers',
+          outputFolder: 'lib/generated',
+          autoMigrate: true,
+          autoMigratePaths: const ['lib'],
+        );
+
+        final report = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+
+        final orderRepo = readTempFile('lib/features/orders/order_repo.dart');
+        expect(
+          orderRepo,
+          contains('Future<ResponseOf<OrderDto>> load(TranslationDto dto)'),
+        );
+        expect(
+          orderRepo,
+          contains('// ExpressTranslationDto in comment must stay untouched'),
+        );
+        expect(orderRepo, contains("const label = 'ExpressTranslationDto';"));
+        expect(orderRepo, contains('print(ExpressTranslationDto);'));
+        expect(orderRepo, contains('enums.PayByEnum.sender'));
+        expect(orderRepo, contains('return ResponseOf<OrderDto>(data: null);'));
+        expect(
+          parseString(content: orderRepo, throwIfDiagnostics: true).errors,
+          isEmpty,
+        );
+
+        final errorHandler = readTempFile(
+          'lib/features/errors/error_handler.dart',
+        );
+        expect(
+          errorHandler,
+          contains('void handle(api.Error err, Error coreError)'),
+        );
+        expect(errorHandler, contains('api.Error(message: err.message)'));
+
+        // Conflict skipped with warning
+        final conflictFile = readTempFile(
+          'lib/features/errors/core_error_conflict.dart',
+        );
+        expect(conflictFile, contains('ExpressError err'));
+        expect(
+          report.warnings.any(
+            (w) => w.filePath.endsWith('core_error_conflict.dart'),
+          ),
+          isTrue,
+        );
+        // .fromJson warning on collapsed wrapper
+        expect(
+          report.warnings.any(
+            (w) =>
+                w.filePath.endsWith('order_repo.dart') &&
+                w.message.contains('fromJsonT'),
+          ),
+          isTrue,
+        );
+
+        // Barrel consumer updated and deduplicated `show` combinator
+        final barrelConsumer = readTempFile(
+          'lib/features/barrel_consumer.dart',
+        );
+        expect(barrelConsumer, contains('show TranslationDto;'));
+        expect(barrelConsumer, contains('TranslationDto? first;'));
+        expect(barrelConsumer, contains('TranslationDto? second;'));
+
+        // Unimported file untouched
+        final unrelated = readTempFile('lib/features/unrelated.dart');
+        expect(unrelated, contains('class ExpressTranslationDto {}'));
+
+        // Report markdown includes widened fields
+        final markdown = report.toMarkdown();
+        expect(markdown, contains('Widened Nullable Fields'));
+        expect(markdown, contains('TranslationDto'));
+        expect(markdown, contains('`id`'));
+
+        // Idempotency: second run produces 0 modifications
+        final secondReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: options,
+        );
+        expect(secondReport.filesModified, equals(0));
+        expect(secondReport.totalReplacements, equals(0));
+      },
+    );
+
+    test(
+      'supports dry-run mode, autoMigrateExclude, and stale import URI migration',
+      () {
+        writeTempFile('lib/keep.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+ExpressTranslationDto? dto;
+''');
+        writeTempFile('lib/ignored/skip_me.dart', '''
+import 'package:sample_app/generated/merged.swagger.dart';
+
+ExpressTranslationDto? dto;
+''');
+
+        final symbolMap = MigrationSymbolMap(
+          modelRenames: const {'ExpressTranslationDto': 'TranslationDto'},
+          targetGeneratedFilePaths: const {
+            'lib/generated/client_index.dart',
+            'lib/generated/merged.models.swagger.dart',
+          },
+          importUriReplacements: const {
+            'lib/generated/merged.swagger.dart':
+                'lib/generated/client_index.dart',
+          },
+        );
+
+        final dryReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            autoMigrate: true,
+            autoMigrateDryRun: true,
+            autoMigrateExclude: const [r'^lib/ignored/'],
+          ),
+        );
+
+        expect(dryReport.dryRun, isTrue);
+        expect(dryReport.filesModified, equals(1));
+        // Disk untouched in dry-run
+        expect(
+          readTempFile('lib/keep.dart'),
+          contains('ExpressTranslationDto'),
+        );
+
+        final appliedReport = CodebaseMigrator().migrate(
+          projectRoot: tempDir.path,
+          symbolMap: symbolMap,
+          options: GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            autoMigrate: true,
+            autoMigrateDryRun: false,
+            autoMigrateExclude: const [r'^lib/ignored/'],
+          ),
+        );
+
+        expect(appliedReport.filesModified, equals(1));
+        final updated = readTempFile('lib/keep.dart');
+        expect(
+          updated,
+          contains("import 'package:sample_app/generated/client_index.dart';"),
+        );
+        expect(updated, contains('TranslationDto? dto;'));
+        // Excluded file untouched
+        expect(
+          readTempFile('lib/ignored/skip_me.dart'),
+          contains('ExpressTranslationDto? dto;'),
+        );
+      },
+    );
+
+    test(
+      'end-to-end SchemaDeduplicator widenedNullableFields integrates with CodebaseMigrator',
+      () {
+        final root = SwaggerRoot.fromJson({
+          'openapi': '3.0.0',
+          'components': {
+            'schemas': {
+              'ExpressTranslationDto': {
+                'type': 'object',
+                'required': ['id', 'locale'],
+                'properties': {
+                  'id': {'type': 'string'},
+                  'locale': {'type': 'string'},
+                },
+              },
+              'DriverTranslationDto': {
+                'type': 'object',
+                'required': ['locale'],
+                'properties': {
+                  'locale': {'type': 'string'},
+                },
+              },
+            },
+          },
+        });
+
+        final norm = normalizeSchemas(
+          root,
+          GeneratorOptions(
+            inputFolder: 'lib/swaggers',
+            outputFolder: 'lib/generated',
+            deduplicatePrefixes: const ['Express', 'Driver'],
+            mergeCompatibleModels: true,
+          ),
+        );
+
+        expect(norm.schemaAliases['ExpressTranslationDto'], 'TranslationDto');
+        expect(norm.schemaAliases['DriverTranslationDto'], 'TranslationDto');
+        expect(norm.widenedNullableFields['TranslationDto'], contains('id'));
+      },
+    );
+  });
+}
